@@ -64,6 +64,11 @@ def events_since(ts: str) -> list:
         return [dict(r) for r in con.execute("select * from events where ts >= ? order by ts", (ts,))]
 
 
+def all_events() -> list:
+    with db() as con:
+        return [dict(r) for r in con.execute("select * from events order by ts")]
+
+
 def events(limit: int = 20) -> list:
     with db() as con:
         return [dict(r) for r in con.execute("select * from events order by ts desc limit ?", (limit,))]

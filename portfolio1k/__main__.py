@@ -25,6 +25,9 @@ def main():
                 print(line)
         todo = R.go_live_ready(card, 0, R.expectancy_ci(trades, S.REAL_COST_PER_CONTRACT))
         print("Go-live bars still open:", ", ".join(todo) if todo else "none, all met")
+        print("Trade funnel (setups -> trades):")
+        for line in R.funnel_report(store.all_events()):
+            print(" ", line)
         return
     if a.cmd == "more-today":
         # exit code 0 = today's session still has time left, so the cloud run should hand off to a new one

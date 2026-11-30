@@ -213,9 +213,13 @@ def pick_contract(cands: list, underlying: str, today: date, earnings: date | No
             for b in bad:
                 key = b.split(" ")[0]
                 reasons[key] = reasons.get(key, 0) + 1
+            if "_closest" not in reasons or len(bad) < reasons["_closest_n"]:
+                # the contract that came nearest to passing, and exactly what stopped it
+                reasons["_closest"], reasons["_closest_n"] = "; ".join(bad), len(bad)
             continue
         ok.append(c)
     if not ok:
+        reasons.pop("_closest_n", None)
         return None, reasons
 
     def rank(c):
@@ -922,3 +926,58 @@ def excursion_report(trades: list) -> str:
         gave = sum(t["mfe"] >= 0.20 for t in losses)
         parts.append(f"{gave} of {len(losses)} losers were up +20% or more at some point")
     return f"Best/worst points ({len(rows)} trades): " + "; ".join(parts)
+
+
+# ---------- trade funnel: where setups drop out (to tune for about one good trade a day) ----------
+
+def funnel_report(events: list) -> list:
+    """Setups -> skips by reason -> trades, per day and in total, plus which contract filters fail most
+    and Claude's grades on rejections. events: dicts with ts, kind, text (any order)."""
+    import ast
+    import re
+    days: dict = {}
+    filters: dict = {}
+    closest: dict = {}
+    grades: dict = {}
+    for e in events:
+        k, day = e["kind"], (e.get("ts") or "")[:10]
+        if k in ("setup", "BUY") or k.startswith("skip:"):
+            d = days.setdefault(day, {})
+            d[k] = d.get(k, 0) + 1
+        if k == "skip:contract":
+            m = re.search(r"\((\{.*\})\)\s*$", e["text"])
+            if m:
+                try:
+                    for f, n in ast.literal_eval(m.group(1)).items():
+                        if isinstance(n, int):
+                            filters[f] = filters.get(f, 0) + n
+                        elif f == "_closest":
+                            only = n.split(" ")[0] if ";" not in n else "two or more"
+                            closest[only] = closest.get(only, 0) + 1
+                except (ValueError, SyntaxError):
+                    pass
+        if k == "skip:claude":
+            m = re.search(r"Claude (A\+|A|B|C|none)\b", e["text"])
+            g = m.group(1) if m else "unavailable"
+            grades[g] = grades.get(g, 0) + 1
+    if not days:
+        return []
+    out = []
+    for day in sorted(days):
+        d = days[day]
+        skips = ", ".join(f"{k[5:]} {n}"
+                          for k, n in sorted(d.items()) if k.startswith("skip:"))
+        out.append(f"{day}: {d.get('setup', 0)} setups, {d.get('BUY', 0)} trades" + (f" (skipped: {skips})" if skips else ""))
+    tot: dict = {}
+    for d in days.values():
+        for k, n in d.items():
+            tot[k] = tot.get(k, 0) + n
+    out.append(f"Total {len(days)} days: {tot.get('setup', 0)} setups, {tot.get('BUY', 0)} trades; "
+               + ", ".join(f"{k[5:]} {n}" for k, n in sorted(tot.items(), key=lambda kv: -kv[1]) if k.startswith("skip:")))
+    if filters:
+        out.append("Contract filter failures (contracts): " + ", ".join(f"{f} {n}" for f, n in sorted(filters.items(), key=lambda kv: -kv[1])))
+    if closest:
+        out.append("Nearest contract was blocked only by: " + ", ".join(f"{f} {n}" for f, n in sorted(closest.items(), key=lambda kv: -kv[1])))
+    if grades:
+        out.append("Claude rejections by grade: " + ", ".join(f"{g} {n}" for g, n in sorted(grades.items())))
+    return out

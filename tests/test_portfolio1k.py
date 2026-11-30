@@ -992,3 +992,27 @@ def test_time_exit_still_happens_without_a_quote(world):
     feed["quote"] = (0.0, 0.0)
     r.tick()
     assert log["sells"] and store.get("position") is None
+
+
+def test_funnel_report_counts_where_setups_drop_out():
+    ev = [{"ts": "2026-11-27T15:00:00", "kind": "setup", "text": "MSFT pullback put"},
+          {"ts": "2026-11-27T15:00:01", "kind": "skip:contract",
+           "text": "MSFT pullback put: no contract passed ({'expires': 20, 'open': 58, 'volume': 19})"},
+          {"ts": "2026-11-27T16:00:00", "kind": "setup", "text": "SPY orb call"},
+          {"ts": "2026-11-27T16:00:01", "kind": "skip:claude", "text": "SPY orb call: Claude B: choppy"},
+          {"ts": "2026-11-30T15:00:00", "kind": "setup", "text": "NVDA orb call"},
+          {"ts": "2026-11-30T15:00:05", "kind": "BUY", "text": "..."}]
+    rep = R.funnel_report(ev)
+    assert rep[0] == "2026-11-27: 2 setups, 0 trades (skipped: claude 1, contract 1)"
+    assert rep[1] == "2026-11-30: 1 setups, 1 trades"
+    assert "open 58, expires 20, volume 19" in rep[3] and rep[4] == "Claude rejections by grade: B 1"
+    assert R.funnel_report([]) == []
+
+
+def test_pick_contract_reports_the_nearest_miss():
+    far = contract(symbol="A", delta=0.2, oi=10, volume=5)
+    near = contract(symbol="B", oi=10)
+    pick, reasons = R.pick_contract([far, near], "NVDA", DAY, None, 500)
+    assert pick is None and reasons["_closest"] == "open interest 10" and "_closest_n" not in reasons
+    ev = [{"ts": "2026-11-30T15:00:00", "kind": "skip:contract", "text": f"NVDA orb call: no contract passed ({reasons})"}]
+    assert "Nearest contract was blocked only by: open 1" in R.funnel_report(ev)

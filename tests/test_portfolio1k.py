@@ -1034,3 +1034,35 @@ def test_trades_record_whether_the_old_contract_rules_would_have_passed(world):
     con = sqlite3.connect(S.DB_PATH)
     sh = json.loads(con.execute("select shadow from trades").fetchone()[0])
     assert "old_contract_rules" in sh
+
+
+def test_overnight_hold_paper_test():
+    p = {"symbol": "X", "root": "X", "direction": "call", "entry": 2.0, "stop": 1.40, "qty": 2, "tp1_done": False,
+         "high": 2.3, "expiry": "2026-12-04", "level": 99.0}
+    g = R.hold_ghost(p, 2.20, date(2026, 11, 30))
+    assert g["actual"] == pytest.approx(0.10) and g["hold_until"] == "2026-12-03" and g["level"] is None
+    g2, res = R.hold_step(g, 2.6, at("15:50", date(2026, 11, 30)), date(2026, 12, 1))
+    assert res is None and g2["checkpoints"] == []                         # same day as the real sale: ignored
+    g, res = R.hold_step(g, 2.4, at("10:00", date(2026, 12, 1)), date(2026, 12, 2))
+    assert res is None
+    g, res = R.hold_step(g, 2.5, at("15:50", date(2026, 12, 1)), date(2026, 12, 2))
+    assert res is None and g["checkpoints"] == [{"day": "2026-12-01", "result": 0.25}]   # 1 more day: +25%
+    g, res = R.hold_step(g, 1.3, at("09:35", date(2026, 12, 2)), date(2026, 12, 3))   # gap down through the stop
+    assert res == pytest.approx(-0.35)
+    g = R.hold_ghost(p, 2.20, date(2026, 11, 30))
+    g, _ = R.hold_step(g, 2.3, at("15:50", date(2026, 12, 1)), date(2026, 12, 2))
+    g, res = R.hold_step(g, 2.4, at("15:50", date(2026, 12, 3)), date(2026, 12, 4))
+    assert res == pytest.approx(0.20)                                      # last test day: closed at 3:45
+    txt = R.hold_report([{"actual": 0.10, "day1": 0.25, "result": -0.35}, {"actual": -0.05, "day1": 0.0, "result": 0.20}])
+    assert "sold at 3:45 +2%" in txt and "1 more day +12%" in txt and "Best so far: holding 1 more day" in txt
+
+
+def test_time_stop_exit_starts_the_hold_test(world):
+    fc, clock, feed, log, sent = world
+    r = runner.Runner(fc)
+    r.tick()
+    clock["now"] = at("15:50")
+    r.tick()
+    assert store.get("position") is None and store.closed_trades()[0]["kind"] == "time"
+    holds = store.get("holds")
+    assert holds and holds[0]["qty"] == 2 and holds[0]["hold_until"] > holds[0]["start_day"]

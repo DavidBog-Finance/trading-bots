@@ -425,6 +425,13 @@ class Runner:
         return sum(o["qty"] * o["price"] for o in rows) / q if q else None
 
     def finish(self, p: dict, px: float, qty: int, ex: R.Exit):
+        if ex.kind == "time" and px > 0:   # paper test: what if it had been held overnight instead?
+            try:
+                holds = store.get("holds") or []
+                holds.append(R.hold_ghost({**p, "qty": qty}, px, now_et().date()))
+                store.put("holds", holds)
+            except Exception as e:
+                B.log.info("[1k] could not start the overnight-hold test: %s", e)
         pnl = p.get("realized", 0.0) + (px - p["entry"]) * qty * 100
         slip = None
         if ex.kind == "stop" and not p.get("tp1_done"):
@@ -611,12 +618,12 @@ class Runner:
         store.put("ghosts", ghosts[-10:])
 
     def track_ghosts(self, now: datetime, next_day: date):
-        """Follow on paper (once a minute): trades Claude rejected, and one-contract winners as if they
-        had kept running."""
+        """Follow on paper (once a minute): trades Claude rejected, one-contract winners as if they had
+        kept running, and 3:45 exits as if they had been held overnight."""
         if time.time() - getattr(self, "_ghost_t", 0) < 60:
             return
         self._ghost_t = time.time()
-        for key, out_key in (("ghosts", "ghost_results"), ("runners", "runner_results")):
+        for key, out_key in (("ghosts", "ghost_results"), ("runners", "runner_results"), ("holds", "hold_results")):
             items = store.get(key) or []
             if not items:
                 continue
@@ -628,13 +635,22 @@ class Runner:
                     continue
                 under = self.bars.get(g["root"])
                 last_close = float(under["close"].iloc[-1]) if under is not None and len(under) else None
-                g, result = R.ghost_step(g, (bid + ask) / 2, now, last_close, next_day, getattr(self, "close_today", None))
+                if key == "holds":
+                    g, result = R.hold_step(g, (bid + ask) / 2, now, next_day, getattr(self, "close_today", None))
+                else:
+                    g, result = R.ghost_step(g, (bid + ask) / 2, now, last_close, next_day, getattr(self, "close_today", None))
                 if result is None:
                     keep.append(g)
                 elif key == "ghosts":
                     done.append({"opened": g["opened"], "symbol": g["symbol"], "grade": g.get("grade"),
                                  "win_prob": g.get("win_prob"), "result": round(result, 4)})
                     store.event("ghost", f"{g['symbol']} (Claude said no): {result:+.0%} on paper")
+                elif key == "holds":
+                    cps = g.get("checkpoints") or []
+                    done.append({"opened": g.get("opened"), "symbol": g["symbol"], "trade_id": g.get("trade_id"),
+                                 "actual": g["actual"], "day1": cps[0]["result"] if cps else round(result, 4),
+                                 "result": round(result, 4)})
+                    store.event("hold", f"{g['symbol']}: sold at 3:45 {g['actual']:+.0%}, holding would have made {result:+.0%}")
                 else:
                     done.append({"opened": g.get("opened"), "symbol": g["symbol"], "trade_id": g.get("trade_id"),
                                  "actual": g["actual"], "result": round(result, 4)})
@@ -875,7 +891,8 @@ def shadow_lines(trades: list) -> str:
 def research_lines(trades: list) -> str:
     """Friday-only lines from the quiet strategy tests: one-contract runners, best/worst points, and
     results by market condition."""
-    out = [R.runner_report(store.get("runner_results") or []), R.excursion_report(trades)]
+    out = [R.runner_report(store.get("runner_results") or []), R.hold_report(store.get("hold_results") or []),
+           R.excursion_report(trades)]
     ctx = R.context_report(trades, S.REAL_COST_PER_CONTRACT)
     if ctx:
         out.append("By market condition:\n" + "\n".join(ctx))

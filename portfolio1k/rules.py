@@ -986,3 +986,63 @@ def funnel_report(events: list) -> list:
     if grades:
         out.append("Claude rejections by grade: " + ", ".join(f"{g} {n}" for g, n in sorted(grades.items())))
     return out
+
+
+# ---------- "hold overnight instead of selling at 3:45", tested on paper ----------
+
+HOLD_TEST_DAYS = 3
+
+
+def hold_ghost(p: dict, sold_at: float, today: date) -> dict:
+    """A trade was just sold by the 3:45 time stop. Follow the same contracts on paper for up to
+    HOLD_TEST_DAYS more trading days with the same stop, targets, trailing and expiry rules (the setup stop
+    is left out: it is a same-day rule). Records the value at each later day's 3:45 as a checkpoint."""
+    return {"symbol": p["symbol"], "root": p["root"], "direction": p["direction"], "tier": "standard",
+            "setup": p.get("setup"), "qty": p["qty"], "qty0": p["qty"], "entry": p["entry"], "stop": p["stop"],
+            "tp1_done": bool(p.get("tp1_done")), "high": max(p.get("high", p["entry"]), sold_at), "level": None,
+            "expiry": p["expiry"], "opened": p.get("opened"), "trade_id": p.get("trade_id"), "realized": 0.0,
+            "actual": round(sold_at / p["entry"] - 1, 4) if p["entry"] else 0.0, "start_day": today.isoformat(),
+            "hold_until": add_trading_days(today, HOLD_TEST_DAYS).isoformat(), "checkpoints": []}
+
+
+def hold_step(g: dict, mark: float, now: datetime, next_trading_day: date, close: time | None = None) -> tuple:
+    """Advance a hold_ghost. Returns (g, None) while open, or (g, result as a fraction of the premium)."""
+    g = dict(g)
+    today = now.date().isoformat()
+    if today <= g["start_day"]:
+        return g, None
+    g["high"] = max(g.get("high", g["entry"]), mark)
+
+    def value(px):
+        return (g.get("realized", 0.0) + (px - g["entry"]) * g["qty"]) / (g["entry"] * g["qty0"])
+
+    late = close_adjusted(now, close).time() >= hm(S.TIME_STOP)
+    if late and today >= g["hold_until"]:
+        return g, value(max(mark, 0.0))
+    ex = exit_decision({**g, "expiry": date.fromisoformat(g["expiry"])}, mark, now, None, next_trading_day, close)
+    if late and not any(c["day"] == today for c in g["checkpoints"]):
+        g["checkpoints"] = [*g["checkpoints"], {"day": today, "result": round(value(max(mark, 0.0)), 4)}]
+    if not ex or ex.kind == "time":
+        return g, None
+    px = max(mark, 0.0)
+    if ex.qty < g["qty"]:
+        g["realized"] = g.get("realized", 0.0) + (px - g["entry"]) * ex.qty
+        g["qty"] -= ex.qty
+        g["tp1_done"], g["stop"] = True, g["entry"]
+        return g, None
+    return g, value(px)
+
+
+def hold_report(results: list) -> str:
+    """Friday line: trades sold at 3:45 versus holding 1 more day and up to HOLD_TEST_DAYS more days."""
+    if not results:
+        return ""
+    n = len(results)
+    act = sum(r["actual"] for r in results) / n
+    day1 = sum(r.get("day1", r["result"]) for r in results) / n
+    full = sum(r["result"] for r in results) / n
+    best = max((("selling at 3:45", act), ("holding 1 more day", day1), (f"holding up to {HOLD_TEST_DAYS} days", full)),
+               key=lambda kv: kv[1])[0]
+    return (f"Held overnight test ({n}): sold at 3:45 {act:+.0%} on average; 1 more day {day1:+.0%}; "
+            f"up to {HOLD_TEST_DAYS} days {full:+.0%}. Best so far: {best}"
+            + (" (under 15 trades is mostly luck)" if n < 15 else ""))

@@ -135,3 +135,7 @@ starts and pings `/fail` if the run fails, so healthchecks.io can warn you when 
   normal, and whether it went with SPY's move (`trades.context`), plus its best and worst price versus
   entry (`mfe`, `mae`). From 10 trades the Friday scorecard breaks results down by condition.
 - **Holidays:** "pause 2 trading days" skips NYSE holidays (`P1K_MARKET_HOLIDAYS`).
+- **Holding overnight:** every trade the 3:45 time stop sells is followed on paper for up to 3 more trading
+  days (same stop, targets, trailing and expiry rules; gaps through the stop count at the gap price). The
+  Friday scorecard compares selling at 3:45, holding 1 more day, and holding up to 3 days. The hold bar
+  (`P1K_HOLD_GAIN`, +20%) only changes once this shows holding wins over 15-20 trades.

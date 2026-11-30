@@ -108,7 +108,14 @@ def test_contract_filters():
     assert "delta" in R.contract_problems(contract(delta=0.3), "NVDA", t, None)[0]
     assert "spread" in R.contract_problems(contract(bid=1.80, ask=2.10), "NVDA", t, None)[0]
     assert "spread" in R.contract_problems(contract(bid=2.00, ask=2.05), "SPY", t, None)[0]            # ETF $0.03 rule
-    assert "open" in R.contract_problems(contract(oi=300), "NVDA", t, None)[0]
+    assert "open" in R.contract_problems(contract(oi=300, volume=600), "NVDA", t, None)[0]
+    assert R.contract_problems(contract(oi=300, volume=2000), "NVDA", t, None) == []                  # busy new contract
+    assert "open" in R.contract_problems(contract(oi=300, volume=2000), "NVDA", t, None, strict=True)[0]
+    assert "open" in R.contract_problems(contract(oi=50, volume=5000), "NVDA", t, None)[0]            # below the floor
+    assert "open" in R.contract_problems(contract(oi=300, volume=None), "NVDA", t, None)[0]           # volume unknown
+    spy = contract(bid=6.00, ask=6.10, oi=5000)                                                        # $0.10 on $6.05
+    assert R.contract_problems(spy, "SPY", t, None) == []
+    assert "spread" in R.contract_problems(spy, "SPY", t, None, strict=True)[0]
     assert "volume" in R.contract_problems(contract(volume=100), "NVDA", t, None)[0]
     assert R.contract_problems(contract(volume=None), "NVDA", t, None) == []                          # unknown volume
     assert "earnings" in R.contract_problems(contract(), "NVDA", t, date(2026, 11, 19))[0]
@@ -1016,3 +1023,14 @@ def test_pick_contract_reports_the_nearest_miss():
     assert pick is None and reasons["_closest"] == "open interest 10" and "_closest_n" not in reasons
     ev = [{"ts": "2026-11-30T15:00:00", "kind": "skip:contract", "text": f"NVDA orb call: no contract passed ({reasons})"}]
     assert "Nearest contract was blocked only by: open 1" in R.funnel_report(ev)
+
+
+def test_trades_record_whether_the_old_contract_rules_would_have_passed(world):
+    fc, clock, feed, log, sent = world
+    runner.Runner(fc).tick()
+    t = store.get("position")
+    assert t
+    import sqlite3
+    con = sqlite3.connect(S.DB_PATH)
+    sh = json.loads(con.execute("select shadow from trades").fetchone()[0])
+    assert "old_contract_rules" in sh

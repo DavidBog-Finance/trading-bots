@@ -170,10 +170,11 @@ def round_tick(root: str, price: float, up: bool = False) -> float:
 
 
 def contract_problems(c: dict, underlying: str, today: date, earnings: date | None,
-                      next_trading_day: date | None = None) -> list:
+                      next_trading_day: date | None = None, strict: bool = False) -> list:
     """Why a contract fails 'What to trade' (empty list = passes). c has: expiry, delta, bid, ask, oi, volume.
     `next_trading_day`: a contract expiring by then would be force-sold at 15:30 today, so it is skipped
-    (before a holiday, 2 calendar days can be just 1 trading day)."""
+    (before a holiday, 2 calendar days can be just 1 trading day).
+    strict=True: the tighter rules used until 2026-11-30 (OI 1000+ always, ETF spread $0.03 flat)."""
     bad = []
     dte = (c["expiry"] - today).days
     if not S.MIN_DTE <= dte <= S.MAX_DTE:
@@ -188,12 +189,15 @@ def contract_problems(c: dict, underlying: str, today: date, earnings: date | No
         bad.append("no two-sided quote")
     else:
         mid, spread = (bid + ask) / 2, ask - bid
-        if underlying in S.ETFS and spread > S.MAX_SPREAD_ETF + 1e-9:
+        etf_max = S.MAX_SPREAD_ETF if strict else max(S.MAX_SPREAD_ETF, S.MAX_SPREAD_ETF_PCT * mid)
+        if underlying in S.ETFS and spread > etf_max + 1e-9:
             bad.append(f"spread ${spread:.2f}")
         elif spread > S.MAX_SPREAD_PCT * mid + 1e-9:
             bad.append(f"spread {spread / mid:.0%} of mid")
-    if (c.get("oi") or 0) < S.MIN_OI:
-        bad.append(f"open interest {c.get('oi') or 0:.0f}")
+    oi, vol = c.get("oi") or 0, c.get("volume")
+    busy = not strict and oi >= S.OI_FLOOR and vol is not None and vol >= S.LIQUID_VOLUME
+    if oi < S.MIN_OI and not busy:
+        bad.append(f"open interest {oi:.0f}")
     if c.get("volume") is not None and c["volume"] < S.MIN_VOLUME:
         bad.append(f"volume {c['volume']:.0f}")
     if earnings and today <= earnings <= c["expiry"]:
@@ -720,6 +724,7 @@ SHADOW_FILTERS = {
     "vol_gate": "only when today's range is at least 3/4 of the stock's typical daily move",
     "news_veto": "Claude's news score may only block trades, not start them",
     "macro_day": "no new entries on CPI or jobs-report days (like Fed days)",
+    "old_contract_rules": "the stricter contract rules used until Nov 30 (open interest 1000+, ETF spread $0.03)",
 }
 
 

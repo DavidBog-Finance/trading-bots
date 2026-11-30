@@ -28,6 +28,15 @@ MAX_SPREAD_PCT = _f("MAX_SPREAD_PCT", 0.05)
 MAX_SPREAD_ETF = _f("MAX_SPREAD_ETF", 0.03)
 MIN_OI = _f("MIN_OI", 1000)
 MIN_VOLUME = _f("MIN_VOLUME", 500)
+# Loosened 2026-11-30 (149 setups in 4 days, 114 had no contract pass, mostly on open interest and the ETF
+# spread rule): short-dated ETF and mega-cap contracts are often brand new, so open interest is low while
+# volume is in the thousands. A contract with OI_FLOOR+ open interest and LIQUID_VOLUME+ contracts traded
+# today counts as liquid. ETF spreads may be $0.03 or MAX_SPREAD_ETF_PCT of the mid, whichever is larger
+# (SPY near $700 makes ATM options $5+, where $0.03 is 0.5%). Trades that only pass the looser rules are
+# flagged ("old_contract_rules" filter test) so the Friday report shows whether they cost more.
+OI_FLOOR = _f("OI_FLOOR", 100)
+LIQUID_VOLUME = _f("LIQUID_VOLUME", 1000)
+MAX_SPREAD_ETF_PCT = _f("MAX_SPREAD_ETF_PCT", 0.02)
 
 # Sizing
 STANDARD_PCT, FULL_PCT = _f("STANDARD_PCT", 0.50), _f("FULL_PCT", 1.00)

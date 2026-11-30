@@ -13,7 +13,7 @@ Full plan: the "Portfolio 1k: options-only plan" doc. Paper first: 6+ weeks and 
 | Trades | 2 a day, 8 a week, one open at a time |
 | Size | 50% of equity (stop -30%) on every trade, A+ included. Full port (100%, stop -25%) is retired; it can come back only if the owner sets `P1K_FULL_PORT=true` or sends `full` |
 | Losing streak | 3 losses: pause 2 trading days, then 3 trades at standard size |
-| Contract | delta 0.40-0.55, open interest 1,000+, spread <= 5% of mid (ETFs $0.03), volume 500+ when known |
+| Contract | delta 0.40-0.55, open interest 1,000+ (or 100+ with 1,000+ traded today), spread <= 5% of mid (ETFs: $0.03 or 2% of mid, whichever is larger), volume 500+ when known |
 
 Claude (your Pro plan) writes a morning game plan, scores watchlist news, and grades each trade
 A+/A/B before it is placed. If Claude is unavailable, setups 1 and 2 still trade at standard size.

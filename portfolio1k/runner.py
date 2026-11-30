@@ -555,6 +555,7 @@ class Runner:
         except Exception as e:
             B.log.info("[1k] shadow filters failed: %s", e)
             shadow = {}
+        shadow["old_contract_rules"] = bool(R.contract_problems(pick, sig.symbol, today, None, None, strict=True))
         try:
             context = R.trade_context(sig, now, df, self.daily.get(sig.symbol, []), self.bars.get("SPY"))
         except Exception as e:

@@ -1,4 +1,4 @@
-"""python -m portfolio1k run [--max-minutes N] | once | status | scorecard | kill | more-today"""
+"""python -m portfolio1k run [--max-minutes N] | once | status | scorecard | probe | kill | more-today"""
 import argparse
 import os
 import sys
@@ -9,9 +9,47 @@ import broker as B  # noqa: E402
 from portfolio1k import rules as R, runner, settings as S, store  # noqa: E402
 
 
+def probe():
+    """Diagnostics only: for each watchlist name and side, how many near-the-money 2-7 day contracts pass
+    each 'What to trade' filter, and what stopped the nearest one. Places no orders."""
+    from datetime import date as _date
+    from statistics import median
+    from portfolio1k import data
+    client = B.trading_client()
+    today = _date.today()
+    nxt = R.add_trading_days(today, 1)
+    for sym in S.WATCHLIST:
+        try:
+            spot = float(list(B.stock_daily_closes(sym, days=5))[-1])
+        except Exception as e:
+            print(f"{sym}: no price ({e})")
+            continue
+        for side in ("call", "put"):
+            try:
+                cands = data.candidates(client, sym, side, spot, today)
+            except Exception as e:
+                print(f"{sym} {side}: chain failed ({type(e).__name__})")
+                continue
+            dok = [c for c in cands if S.MIN_DELTA <= abs(c.get("delta") or 0) <= S.MAX_DELTA]
+            fails = {}
+            for c in dok:
+                for b in R.contract_problems(c, sym, today, None, nxt):
+                    k = b.split(" ")[0]
+                    fails[k] = fails.get(k, 0) + 1
+            sp = [(c["ask"] - c["bid"]) / ((c["ask"] + c["bid"]) / 2) for c in dok if c["bid"] > 0 and c["ask"] > 0]
+            ois = [c["oi"] for c in dok]
+            vols = [c["volume"] for c in dok if c["volume"] is not None]
+            pick, why = R.pick_contract(cands, sym, today, None, 10_000, nxt)
+            print(f"{sym} {side}: {len(cands)} contracts, {len(dok)} with delta {S.MIN_DELTA}-{S.MAX_DELTA}; "
+                  f"fails among those {fails or 'none'}; median OI {median(ois) if ois else 0:.0f}, "
+                  f"median spread {median(sp) if sp else 0:.1%}, volume known {len(vols)}/{len(dok)} "
+                  f"(median {median(vols) if vols else 0:.0f}); "
+                  + (f"PASS {pick['symbol']}" if pick else f"nearest miss: {why.get('_closest', '-')}"))
+
+
 def main():
     ap = argparse.ArgumentParser(prog="portfolio1k")
-    ap.add_argument("cmd", choices=["run", "once", "status", "scorecard", "kill", "more-today"])
+    ap.add_argument("cmd", choices=["run", "once", "status", "scorecard", "probe", "kill", "more-today"])
     ap.add_argument("--max-minutes", type=float, default=None,
                     help="exit after this many minutes or at 16:20 New York (GitHub Actions); omit to run forever")
     a = ap.parse_args()
@@ -28,6 +66,9 @@ def main():
         print("Trade funnel (setups -> trades):")
         for line in R.funnel_report(store.all_events()):
             print(" ", line)
+        return
+    if a.cmd == "probe":
+        probe()
         return
     if a.cmd == "more-today":
         # exit code 0 = today's session still has time left, so the cloud run should hand off to a new one

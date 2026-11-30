@@ -117,7 +117,9 @@ jobs:
         run: python -m portfolio1k status
       - name: Scorecard
         if: github.event_name == 'workflow_dispatch' && inputs.action == 'scorecard'
-        run: python -m portfolio1k scorecard
+        run: |
+          python -m portfolio1k scorecard
+          python -m portfolio1k probe || echo "probe failed (diagnostics only)"
       - name: Close the open trade
         if: github.event_name == 'workflow_dispatch' && inputs.action == 'close-trade'
         # Also tell a run that is trading right now (it reads phone commands every 30 s)

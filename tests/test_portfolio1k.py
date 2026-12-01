@@ -1236,7 +1236,7 @@ def test_dashboard_is_encrypted_and_opens_only_with_the_password(tmp_path):
     assert "__BLOB__" not in html and "Unlock" in html
     site = tmp_path / "site"                                    # home-screen app files ride along
     assert (site / "icon-180.png").exists() and json.loads((site / "manifest.webmanifest").read_text())["display"] == "standalone"
-    assert 'rel="manifest"' in html and 'apple-touch-icon' in html and 'data-cmd="loose"' in html and 'id="pkBuy"' in html
+    assert 'rel="manifest"' in html and 'apple-touch-icon' in html and 'data-cmd="loose"' in html and 'id="chainForm"' in html and 'id="menuBtn"' in html
 
 
 def test_dashboard_tables():
@@ -1350,3 +1350,54 @@ def test_normal_day_skips_the_same_b(world, monkeypatch):
     monkeypatch.setattr(brain, "review", lambda payload: {"take": False, "grade": "B", "reason": "ok-ish"})
     runner.Runner(fc).tick()
     assert log["buys"] == []
+
+
+# ---------- live option chain for the dashboard's Trade screen (2026-12-01) ----------
+
+def test_parse_chain_request():
+    d = date(2026, 12, 1)
+    assert R.parse_chain_request("chain nvda", d) == {"sym": "NVDA", "expiry": None, "rid": ""}
+    assert R.parse_chain_request("chain SPY 2026-12-12 #k3x9", d) == {"sym": "SPY", "expiry": date(2026, 12, 12), "rid": "k3x9"}
+    assert R.parse_chain_request("chain", d) is None and R.parse_chain_request("buy NVDA", d) is None
+    assert R.parse_chain_request("chain ../x", d) is None
+
+
+def _chain_rows(spot=140.0, step=1.0, n=120):
+    rows = []
+    for i in range(n):
+        k = spot - n / 2 * step + i * step
+        for side in "CP":
+            d = max(0.02, min(0.98, 0.5 - (k - spot) / 40)) * (1 if side == "C" else -1) if side == "C" else \
+                -max(0.02, min(0.98, 0.5 + (k - spot) / 40))
+            rows.append({"strike": k, "side": side, "bid": 2.0, "ask": 2.06, "delta": d, "iv": 0.45, "oi": 3000})
+    return rows
+
+
+def test_chain_payload_fits_one_message_and_centers_on_the_price():
+    exp = date(2026, 11, 20)
+    body = R.chain_payload("NVDA", 140.2, [exp, date(2026, 11, 27)], exp, _chain_rows(), "ab", DAY, date(2026, 11, 19))
+    size = len(json.dumps(body, separators=(",", ":")))
+    assert size <= 3900 and len(body["calls"]) == len(body["puts"]) >= 12
+    strikes = [r[0] for r in body["calls"]]
+    assert min(strikes) < 140.2 < max(strikes) and strikes == sorted(strikes)
+    atm = min(body["calls"], key=lambda r: abs(r[0] - 140.2))
+    assert atm[6] == 1                                        # near the money, tight, busy: passes the bot's filters
+    far = body["calls"][0]
+    assert far[6] in (0, 2)                                   # deep in the money: delta outside 0.40-0.55
+    assert body["rid"] == "ab" and body["expiries"] == ["2026-11-20", "2026-11-27"]
+
+
+def test_answer_chain_publishes_to_the_chain_topic(world, monkeypatch):
+    fc, clock, feed, log, sent = world
+    import time as _t
+    monkeypatch.setattr(C, "CONTROL_TOPIC", "ctl")
+    exp = date(2026, 11, 20)
+    monkeypatch.setattr(data, "chain_view", lambda client, sym, e, today: (140.0, [exp], exp, _chain_rows()))
+    posted = []
+    monkeypatch.setattr(runner.urllib.request, "urlopen", lambda req, timeout=10: posted.append(req))
+    r = runner.Runner(fc)
+    body = r.answer_chain("chain NVDA #q1", _t.time())
+    assert posted[0].full_url == "https://ntfy.sh/ctl-chain" and json.loads(posted[0].data)["rid"] == "q1"
+    assert body["sym"] == "NVDA" and body["calls"]
+    assert r.answer_chain("chain NVDA #old", _t.time() - 300) is None          # stale request: skipped
+    assert log["buys"] == []                                                       # looking never trades

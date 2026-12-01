@@ -194,3 +194,10 @@ starts and pings `/fail` if the run fails, so healthchecks.io can warn you when 
   Share > Add to Home Screen. It then opens full screen from its own icon, like an app; tick "Remember on this
   phone" once so it opens without the password. (A home-screen app keeps its own storage, so paste the GitHub key
   once more inside it.)
+- **Trade screen with live option chains (dashboard menu > Trade):** type a ticker (or tap a watchlist name) and the
+  page posts `chain NVDA #id` to your control topic. While a run is on, a listener thread in the bot (it only reads
+  prices, never trades) fetches that symbol's chain from Alpaca and posts it to `<CONTROL_TOPIC>-chain` within a
+  second or two: share price, expiry dates up to 60 days, and the 24 strikes nearest the price for calls and puts
+  with bid, ask, delta, IV, open interest, and whether the contract passes the bot's own or the "less picky"
+  filters. Tap a price to see the details and buy it through the normal `buy` command (same size, stop and exits).
+  The tabs moved into a menu (the three-line button, top left).

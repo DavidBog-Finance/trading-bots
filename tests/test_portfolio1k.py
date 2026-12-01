@@ -278,7 +278,7 @@ def world(monkeypatch, isolated):
     monkeypatch.setattr(data, "candidates", lambda client, u, d, spot, today: [contract(expiry=date(2026, 11, 20))] if u == "NVDA" else [])
     monkeypatch.setattr(data, "option_quote", lambda sym: (*feed["quote"], datetime.now(timezone.utc)))
     monkeypatch.setattr(brain, "available", lambda: None)
-    monkeypatch.setattr(brain, "game_plan", lambda w, e: {"summary": "calm", "bias": [], "avoid": []})
+    monkeypatch.setattr(brain, "game_plan", lambda w, e, lessons=None: {"summary": "calm", "bias": [], "avoid": []})
     monkeypatch.setattr(brain, "review", lambda payload: {"take": True, "grade": "A", "reason": "clean breakout"})
     log = {"buys": [], "sells": [], "stops": [], "cancels": []}
 
@@ -851,7 +851,9 @@ def test_taken_trade_keeps_its_shadow_flags_and_win_chance(world, monkeypatch):
     assert log["buys"]
     with store.db() as con:
         row = dict(con.execute("select shadow, claude from trades").fetchone())
-    assert set(_j.loads(row["shadow"])) == set(R.SHADOW_FILTERS) and _j.loads(row["claude"])["win_prob"] == 0.6
+    # pricey_option needs the option's implied volatility, which this fake chain doesn't carry
+    assert set(R.SHADOW_FILTERS) - set(_j.loads(row["shadow"])) == {"pricey_option"}
+    assert _j.loads(row["claude"])["win_prob"] == 0.6
 
 
 def test_phone_alert_format_is_clean_and_complete():
@@ -1066,3 +1068,165 @@ def test_time_stop_exit_starts_the_hold_test(world):
     assert store.get("position") is None and store.closed_trades()[0]["kind"] == "time"
     holds = store.get("holds")
     assert holds and holds[0]["qty"] == 2 and holds[0]["hold_until"] > holds[0]["start_day"]
+
+
+# ---------- 2026-12-01 upgrades: setup scoreboard, Claude's notes, best setup first, later expiry, ----------
+# ---------- pricey-option test, phone dashboard ----------
+
+def test_setup_scoreboard_scores_the_stock_move_the_setups_way():
+    df = bars([100, 100, 100, 100], start="10:00")
+    call = R.Signal("NVDA", "orb", "call", 99.0, "x")
+    rec = R.setup_record(call, df, at("10:16"))
+    assert rec["px"] == 100 and rec["fate"] is None and rec["time"] == "open"
+    later = bars([100, 100, 100, 100, 101, 102, 101, 103, 104, 104, 104, 104, 102, 102, 102, 102], start="10:00")
+    rec, done = R.setup_update(rec, later)
+    assert not done and rec["m30"] == pytest.approx(0.04) and rec["m60"] == pytest.approx(0.02)   # 10:45 and 11:15 bars
+    assert rec["best"] == pytest.approx(0.042) and rec["close"] is None
+    rec, done = R.setup_update(rec, later, final=True)
+    assert done and rec["close"] == pytest.approx(0.02)
+    # a put gains when the stock falls
+    put = R.setup_record(R.Signal("NVDA", "pullback", "put", 101.0, "x"), df, at("10:16"))
+    put, _ = R.setup_update(put, bars([100, 100, 100, 100, 99, 98, 98, 98, 98, 98, 98, 98, 97, 97, 97, 97], start="10:00"))
+    assert put["m30"] == pytest.approx(0.02) and put["m60"] == pytest.approx(0.03)
+    # a setup from an earlier day is closed as it stands
+    put, done = R.setup_update(put, None, final=True)
+    assert done and put["close"] == pytest.approx(0.03)
+
+
+def test_scoreboard_report_and_stats():
+    rows = []
+    for i in range(12):
+        rows.append({"sym": "NVDA" if i % 2 else "AMD", "setup": "orb" if i < 6 else "pullback+orb", "dir": "call",
+                     "time": "open", "fate": "traded" if i == 0 else "no good contract",
+                     "m60": 0.01 if i < 6 else -0.005, "close": 0.0})
+    lines = R.scoreboard_report(rows)
+    assert lines[0].startswith("All: 12 setups, 1 hr +0.25% avg, right 50%")
+    assert any("orb: 6 setups, 1 hr +1.00% avg, right 100%" in x for x in lines)
+    assert any("pullback (2 setups agreed): 6 setups" in x for x in lines)
+    assert any(x.startswith("By what happened:") and "traded: 1 setups" in x for x in lines)
+    assert R.scoreboard_report(rows[:3]) == []
+    st = R.scoreboard_stats(rows, "orb", "call")
+    assert st == {"n": 6, "avg_1h_move": 0.01, "right_1h": 1.0}
+    assert R.scoreboard_stats(rows, symbol="TSLA") is None
+
+
+def test_best_setup_is_tried_first():
+    pb = R.Signal("AAPL", "pullback", "call", 1, "x")
+    orb = R.Signal("MSFT", "orb", "call", 1, "x")
+    news = R.Signal("TSLA", "news", "put", 1, "x")
+    both = R.Signal("NVDA", "pullback", "call", 1, "x", {"also": ["orb"]})
+    busy = R.Signal("AMD", "pullback", "call", 1, "x")
+    order = R.rank_signals([pb, orb, news, both, busy], [], {"AMD": 3.0, "AAPL": 1.0})
+    assert [s.symbol for s in order] == ["NVDA", "TSLA", "MSFT", "AMD", "AAPL"]
+    # the morning plan's bias goes first among single setups; a setup against it goes last
+    order = R.rank_signals([orb, pb, news], [{"symbol": "AAPL", "direction": "call", "why": ""},
+                                             {"symbol": "TSLA", "direction": "call", "why": ""}])
+    assert [s.symbol for s in order] == ["AAPL", "MSFT", "TSLA"]
+    assert R.rel_volume(bars([1, 1, 1, 1], vols=[100, 100, 100, 300])) == 3.0 and R.rel_volume(None) is None
+
+
+def test_single_stocks_may_use_next_weeks_options_etfs_may_not():
+    t = DAY   # Wednesday 11/18
+    nxt = contract(expiry=date(2026, 11, 27))   # 9 days out
+    assert R.contract_problems(nxt, "NVDA", t, None) == []
+    assert "days" in R.contract_problems({**nxt, "symbol": "SPY261127C00600000"}, "SPY", t, None)[0]
+    assert "days" in R.contract_problems(contract(expiry=date(2026, 12, 4)), "NVDA", t, None)[0]   # 16 days
+    # the nearest passing expiry still wins
+    this_week = contract(expiry=date(2026, 11, 20), symbol="NVDA261120C00190000")
+    pick, _ = R.pick_contract([nxt, this_week], "NVDA", t, None, 10_000)
+    assert pick["expiry"] == date(2026, 11, 20)
+    pick, _ = R.pick_contract([nxt, {**this_week, "bid": 1.5}], "NVDA", t, None, 10_000)
+    assert pick["expiry"] == date(2026, 11, 27)
+
+
+def test_option_price_vs_real_moves():
+    import math
+    closes = [100 * math.exp(0.01 * (1 if i % 2 else -1)) ** 1 for i in range(25)]
+    closes = [100.0]
+    for i in range(24):
+        closes.append(closes[-1] * (1.01 if i % 2 else 0.99))
+    rv = R.realized_vol(closes)
+    assert 0.15 < rv < 0.17                       # about 1% a day = about 16% a year
+    assert R.iv_ratio(0.40, rv) > S.PRICEY_IV_RATIO and R.iv_ratio(None, rv) is None
+    assert R.realized_vol([100, 101]) is None
+
+
+def test_every_setup_lands_on_the_scoreboard_with_what_happened(world):
+    fc, clock, feed, log, sent = world
+    r = runner.Runner(fc)
+    r.tick()
+    assert log["buys"]
+    recs = store.get("board_open")
+    assert [(x["sym"], x["fate"]) for x in recs] == [("SPY", "no good contract"), ("NVDA", "traded")]
+    # after the close every open setup is scored with what is known
+    feed["bars"]["NVDA"] = bars([100, 100.3, 100.1, 100.2, 101.5, 101.4], vols=[1000, 900, 800, 700, 3000, 900])
+    r.bars = feed["bars"]
+    r.track_setups(final=True)
+    done = store.get("board_results")
+    assert len(done) == 2 and done[1]["fate"] == "traded" and done[1]["close"] == pytest.approx(-0.1 / 101.5, abs=1e-4)
+    assert store.get("board_open") == []
+
+
+def test_skipped_setup_records_why(world, monkeypatch):
+    fc, clock, feed, log, sent = world
+    monkeypatch.setattr(brain, "review", lambda payload: {"take": False, "grade": "B", "reason": "chop", "win_prob": 0.3})
+    runner.Runner(fc).tick()
+    assert not log["buys"]
+    assert {x["sym"]: x["fate"] for x in store.get("board_open")}["NVDA"] == "Claude said no"
+
+
+def test_claude_sees_the_new_facts_and_its_own_lessons(world, monkeypatch):
+    fc, clock, feed, log, sent = world
+    store.put("lessons", [{"day": "2026-11-17", "summary": "s", "lessons": ["puts lagged"], "watch_tomorrow": "w"}])
+    seen = {}
+
+    def review(payload):
+        seen.update(payload)
+        return {"take": True, "grade": "A", "reason": "ok", "win_prob": 0.55}
+    monkeypatch.setattr(brain, "review", review)
+    runner.Runner(fc).tick()
+    for k in ("rel_volume_last_bar", "option_iv", "realized_vol_20d", "iv_vs_realized", "days_to_expiry",
+              "setup_scoreboard", "my_trades_with_this_setup"):
+        assert k in seen
+    assert seen["recent_lessons"] == [{"day": "2026-11-17", "lessons": ["puts lagged"], "watch_tomorrow": "w"}]
+    assert seen["rel_volume_last_bar"] == pytest.approx(3000 / 850, abs=0.01)
+
+
+def test_after_close_claude_writes_lessons_once(world, monkeypatch):
+    fc, clock, feed, log, sent = world
+    r = runner.Runner(fc)
+    r.tick()                                      # one trade, one setup on the scoreboard
+    calls = []
+
+    def lessons(payload):
+        calls.append(payload)
+        return {"summary": "one breakout", "lessons": ["a", "b", "c"], "watch_tomorrow": "NVDA follow-through"}
+    monkeypatch.setattr(brain, "lessons", lessons)
+    fc.is_open = False
+    clock["now"] = at("16:16")
+    r.tick()
+    r.tick()
+    assert len(calls) == 1 and {x["sym"]: x["fate"] for x in calls[0]["setups"]}["NVDA"] == "traded"
+    assert store.get("lessons")[-1]["lessons"] == ["a", "b", "c"]
+    assert any(t == "Claude's notes" and "1. a" in m for t, m in sent)
+    assert r.recent_lessons()[-1]["watch_tomorrow"] == "NVDA follow-through"
+
+
+def test_dashboard_is_encrypted_and_opens_only_with_the_password(tmp_path):
+    from portfolio1k import dashboard
+    blob = dashboard.encrypt(b'{"hello": "world"}' * 50, "hunter2")
+    assert dashboard.decrypt(blob, "hunter2") == b'{"hello": "world"}' * 50
+    with pytest.raises(ValueError):
+        dashboard.decrypt(blob, "wrong")
+    store.open_trade(opened="2026-11-20T15:00:00+00:00", symbol="NVDA261127P00142000", underlying="NVDA", setup="orb",
+                     direction="put", tier="standard", qty=1, entry=3.9, cost=390, equity_before=1000.0,
+                     claude=json.dumps({"grade": "A"}))
+    with store.db() as con:
+        con.execute("update trades set closed='2026-11-20T16:00:00+00:00', exit=2.89, pnl=-101, reason='setup failed'")
+    path = dashboard.build(str(tmp_path / "site"), "hunter2", "Account $899.00")
+    html = open(path).read()
+    assert "NVDA" not in html and "899" not in html            # nothing readable without the password
+    page = json.loads(html.split("const BLOB = ")[1].split(";\n")[0])
+    data = json.loads(dashboard.decrypt(page, "hunter2"))
+    assert data["kpi"]["trades"] == 1 and data["trades"][0]["contract"] == "NVDA 142P 11/27"
+    assert data["curve"][-1]["eq"] == 899.0 and data["status"] == "Account $899.00"

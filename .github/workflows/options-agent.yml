@@ -10,6 +10,7 @@
 #   NTFY_TOPIC, CONTROL_TOPIC           phone alerts and phone commands
 #   CONTROL_PIN (optional)              a short number; commands that change anything must include it ("kill 1k 4821")
 #   HEALTHCHECK_URL (optional)          healthchecks.io ping URL: warns you if a weekday session never starts
+#   DASHBOARD_PASSWORD (optional)       turns on the phone dashboard (GitHub Pages, encrypted with this password)
 # Variables: NET_DEPOSITS_OVERRIDE (your paper balance, e.g. 1000). Optional P1K_* overrides (portfolio1k/settings.py).
 #
 # PUBLIC REPO NOTE: run logs are public. Keys never appear in them (GitHub masks secrets), but trades,
@@ -51,6 +52,8 @@ jobs:
     if: github.event_name == 'workflow_dispatch' || vars.RUNNER != 'box'
     runs-on: ubuntu-latest
     timeout-minutes: 355
+    outputs:
+      dashboard: ${{ steps.dash.outputs.built }}
     env:
       ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
       ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
@@ -61,6 +64,7 @@ jobs:
       # Optional: a healthchecks.io ping URL. Each scheduled run pings it when it starts, so healthchecks.io
       # can text/email you if a weekday morning passes with no run (GitHub delayed or skipped it).
       HEALTHCHECK_URL: ${{ secrets.HEALTHCHECK_URL }}
+      DASHBOARD_PASSWORD: ${{ secrets.DASHBOARD_PASSWORD }}
       ALPACA_PAPER: ${{ vars.ALPACA_PAPER || 'true' }}
       I_UNDERSTAND_LIVE_RISK: ${{ vars.I_UNDERSTAND_LIVE_RISK || 'no' }}
       NET_DEPOSITS_OVERRIDE: ${{ vars.NET_DEPOSITS_OVERRIDE }}
@@ -120,6 +124,10 @@ jobs:
         run: |
           python -m portfolio1k scorecard
           python -m portfolio1k probe || echo "probe failed (diagnostics only)"
+          # names being considered for the watchlist (repository variable P1K_PROBE_SYMBOLS, e.g. PLTR,NFLX)
+          if [ -n "$PROBE_SYMBOLS" ]; then python -m portfolio1k probe --symbols "$PROBE_SYMBOLS" || true; fi
+        env:
+          PROBE_SYMBOLS: ${{ vars.P1K_PROBE_SYMBOLS }}
       - name: Close the open trade
         if: github.event_name == 'workflow_dispatch' && inputs.action == 'close-trade'
         # Also tell a run that is trading right now (it reads phone commands every 30 s)
@@ -154,6 +162,20 @@ jobs:
             logs/state.db
           key: p1k-state-${{ github.run_id }}-${{ github.run_attempt }}
 
+      - name: Build the phone dashboard (encrypted with DASHBOARD_PASSWORD)
+        id: dash
+        if: >-
+          always() && !cancelled() && env.DASHBOARD_PASSWORD != '' && hashFiles('logs/portfolio1k.db') != '' &&
+          (github.event_name == 'schedule' || contains(fromJSON('["run-now","scorecard"]'), inputs.action))
+        continue-on-error: true   # the dashboard is optional; it never fails a trading run
+        run: python -m portfolio1k dashboard --out _site && test -f _site/index.html && echo "built=yes" >> "$GITHUB_OUTPUT"
+      - name: Package the dashboard
+        if: always() && steps.dash.outputs.built == 'yes'
+        continue-on-error: true
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
       - name: Hand off to a new run while the session still has time
         # A run lasts at most 330 min. Rather than hope GitHub's timer fires again, start the next run now;
         # it waits in line (concurrency) and picks up the memory saved above.
@@ -178,3 +200,21 @@ jobs:
       - name: Tell healthchecks.io the run failed
         if: failure() && env.HEALTHCHECK_URL != ''
         run: curl -fsS -m 10 --retry 3 -o /dev/null "$HEALTHCHECK_URL/fail" || true
+
+  # Publishes the encrypted dashboard page to GitHub Pages (https://<owner>.github.io/trading-bots/).
+  # Needs Settings > Pages > Source: GitHub Actions, and the DASHBOARD_PASSWORD secret.
+  dashboard:
+    needs: run
+    if: always() && needs.run.outputs.dashboard == 'yes'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    continue-on-error: true
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v4

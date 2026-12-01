@@ -1,4 +1,5 @@
-"""python -m portfolio1k run [--max-minutes N] | once | status | scorecard | probe | kill | more-today"""
+"""python -m portfolio1k run [--max-minutes N] | once | status | scorecard | probe [--symbols A,B] | dashboard --out DIR
+| kill | more-today"""
 import argparse
 import os
 import sys
@@ -9,16 +10,17 @@ import broker as B  # noqa: E402
 from portfolio1k import rules as R, runner, settings as S, store  # noqa: E402
 
 
-def probe():
-    """Diagnostics only: for each watchlist name and side, how many near-the-money 2-7 day contracts pass
-    each 'What to trade' filter, and what stopped the nearest one. Places no orders."""
+def probe(symbols: list | None = None):
+    """Diagnostics only: for each watchlist name (or `symbols`, to check names before adding them) and side,
+    how many near-the-money contracts pass each 'What to trade' filter, and what stopped the nearest one.
+    Places no orders."""
     from datetime import date as _date
     from statistics import median
     from portfolio1k import data
     client = B.trading_client()
     today = _date.today()
     nxt = R.add_trading_days(today, 1)
-    for sym in S.WATCHLIST:
+    for sym in symbols or S.WATCHLIST:
         try:
             spot = float(list(B.stock_daily_closes(sym, days=5))[-1])
         except Exception as e:
@@ -49,7 +51,9 @@ def probe():
 
 def main():
     ap = argparse.ArgumentParser(prog="portfolio1k")
-    ap.add_argument("cmd", choices=["run", "once", "status", "scorecard", "probe", "kill", "more-today"])
+    ap.add_argument("cmd", choices=["run", "once", "status", "scorecard", "probe", "dashboard", "kill", "more-today"])
+    ap.add_argument("--symbols", default="", help="probe: comma-separated names to check instead of the watchlist")
+    ap.add_argument("--out", default="_site", help="dashboard: folder to write index.html into")
     ap.add_argument("--max-minutes", type=float, default=None,
                     help="exit after this many minutes or at 16:20 New York (GitHub Actions); omit to run forever")
     a = ap.parse_args()
@@ -68,7 +72,19 @@ def main():
             print(" ", line)
         return
     if a.cmd == "probe":
-        probe()
+        probe([x.strip().upper() for x in a.symbols.split(",") if x.strip()] or None)
+        return
+    if a.cmd == "dashboard":
+        if not S.DASHBOARD_PASSWORD:
+            print("DASHBOARD_PASSWORD is not set; no dashboard built (the repo is public, so it is never built unlocked)")
+            return
+        from portfolio1k import dashboard
+        status = None
+        try:
+            status = runner.Runner().status_text()
+        except Exception as e:   # Alpaca unreachable: the page still shows the bot's own memory
+            print("status unavailable:", e)
+        print("dashboard written:", dashboard.build(a.out, S.DASHBOARD_PASSWORD, status))
         return
     if a.cmd == "more-today":
         # exit code 0 = today's session still has time left, so the cloud run should hand off to a new one

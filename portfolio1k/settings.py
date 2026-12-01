@@ -23,6 +23,11 @@ ETFS = {"SPY", "QQQ", "IWM"}             # no earnings; tight $0.03 spread rule
 
 # Contract filters ("What to trade")
 MIN_DTE, MAX_DTE = int(_f("MIN_DTE", 2)), int(_f("MAX_DTE", 7))
+# Single stocks may also use next week's options (added 2026-12-01). Their weekly options expire on Fridays only,
+# so with a 7-day limit a Thursday had no usable expiry at all, and this week's chain is often too wide on the
+# free feed. The picker still prefers the nearest passing expiry; trades that needed the later one are flagged
+# ("later_expiry" filter test). ETFs have daily expiries and keep MAX_DTE.
+MAX_DTE_STOCK = int(_f("MAX_DTE_STOCK", 14))
 MIN_DELTA, MAX_DELTA = _f("MIN_DELTA", 0.40), _f("MAX_DELTA", 0.55)
 MAX_SPREAD_PCT = _f("MAX_SPREAD_PCT", 0.05)
 MAX_SPREAD_ETF = _f("MAX_SPREAD_ETF", 0.03)
@@ -93,6 +98,13 @@ MARKET_HOLIDAYS = set(_l("MARKET_HOLIDAYS",
                          "2027-06-18,2027-07-05,2027-09-06,2027-11-25,2027-12-24"))
 
 USE_CLAUDE = _b("USE_CLAUDE", True)
+
+# "Option too pricey" test (log only): the option's implied volatility vs the stock's last 20 days of real moves.
+PRICEY_IV_RATIO = _f("PRICEY_IV_RATIO", 1.5)
+# Setup scoreboard: every setup is scored on the stock 30 and 60 minutes later and at the close.
+SCOREBOARD_KEEP = int(_f("SCOREBOARD_KEEP", 4000))
+# Password for the phone dashboard (GitHub secret DASHBOARD_PASSWORD). The page is encrypted with it.
+DASHBOARD_PASSWORD = (os.getenv("DASHBOARD_PASSWORD", "") or "").strip()
 
 # Option quotes: "indicative" is Alpaca's free feed (delayed trades, slightly altered quotes); "opra" needs
 # the $99/month plan and a signed agreement. Named explicitly because Alpaca changed the default on 2026-11-10.

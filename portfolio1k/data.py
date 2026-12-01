@@ -64,17 +64,20 @@ def last_trade_age_ok(df: pd.DataFrame, now_et: datetime) -> bool:
 
 
 def candidates(trading_client, underlying: str, direction: str, spot: float, today: date) -> list:
-    """Calls or puts 2-7 days out near the money, with quote, delta, open interest and (if available) volume."""
+    """Calls or puts 2-7 days out (single stocks: up to 14) near the money, with quote, delta, implied
+    volatility, open interest and (if available) volume."""
+    from portfolio1k.rules import max_dte
     ctype = ContractType.CALL if direction == "call" else ContractType.PUT
     lo, hi = spot * 0.95, spot * 1.05
+    top = today + timedelta(days=max_dte(underlying))
     chain = _options().get_option_chain(OptionChainRequest(
         underlying_symbol=underlying, type=ctype, feed=option_feed(),
-        expiration_date_gte=today + timedelta(days=S.MIN_DTE), expiration_date_lte=today + timedelta(days=S.MAX_DTE),
+        expiration_date_gte=today + timedelta(days=S.MIN_DTE), expiration_date_lte=top,
         strike_price_gte=lo, strike_price_lte=hi))
     oi = {}
     resp = trading_client.get_option_contracts(GetOptionContractsRequest(
         underlying_symbols=[underlying], type=ctype,
-        expiration_date_gte=today + timedelta(days=S.MIN_DTE), expiration_date_lte=today + timedelta(days=S.MAX_DTE),
+        expiration_date_gte=today + timedelta(days=S.MIN_DTE), expiration_date_lte=top,
         strike_price_gte=f"{lo:.2f}", strike_price_lte=f"{hi:.2f}", limit=1000))
     for c in resp.option_contracts or []:
         oi[c.symbol] = (float(c.open_interest or 0), c.expiration_date, float(c.strike_price))
@@ -85,6 +88,7 @@ def candidates(trading_client, underlying: str, direction: str, spot: float, tod
         q = snap.latest_quote
         rows.append({"symbol": sym, "expiry": oi[sym][1], "strike": oi[sym][2], "oi": oi[sym][0],
                      "delta": snap.greeks.delta if snap.greeks else None,
+                     "iv": float(snap.implied_volatility) if getattr(snap, "implied_volatility", None) else None,
                      "bid": float(q.bid_price or 0), "ask": float(q.ask_price or 0),
                      "quote_time": q.timestamp, "volume": None})
     add_volume(rows, today)

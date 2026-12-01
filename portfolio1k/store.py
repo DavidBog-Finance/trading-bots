@@ -45,6 +45,22 @@ def put(key: str, value):
         con.execute("insert or replace into kv values(?,?)", (key, json.dumps(value)))
 
 
+def positions() -> list:
+    """Open trades the bot manages. Several can be open at once since 2026-12-01; older memory kept one
+    trade under the key 'position', which is read here until the first write moves it."""
+    ps = get("positions")
+    if ps is None:
+        old = get("position")
+        ps = [old] if old else []
+    return list(ps)
+
+
+def save_positions(ps: list):
+    put("positions", ps)
+    if get("position") is not None:
+        put("position", None)
+
+
 def state() -> dict:
     return get("risk", {}) or {}
 

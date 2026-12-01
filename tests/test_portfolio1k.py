@@ -16,6 +16,12 @@ ET = ZoneInfo("America/New_York")
 DAY = date(2026, 11, 18)  # a Wednesday
 
 
+def _pos():
+    """The first open trade (most tests open just one)."""
+    ps = store.positions()
+    return ps[0] if ps else None
+
+
 def at(hhmm: str, d: date = DAY) -> datetime:
     h, m = map(int, hhmm.split(":"))
     return datetime(d.year, d.month, d.day, h, m, tzinfo=ET)
@@ -167,6 +173,7 @@ def test_entry_blocks(monkeypatch):
     monkeypatch.setattr(S, "DAILY_LOSS", 0.20); monkeypatch.setattr(S, "WEEKLY_LOSS", 0.30)
     monkeypatch.setattr(S, "MAX_TRADES_DAY", 2); monkeypatch.setattr(S, "MAX_TRADES_WEEK", 8)
     monkeypatch.setattr(S, "STREAK_PAUSE_DAYS", 2)          # the limits as they were (now off by default)
+    monkeypatch.setattr(S, "KILL_PCT", 0.50); monkeypatch.setattr(S, "MAX_OPEN", 1)
     now = at("10:30")
     base = {"day": DAY.isoformat(), "day_start_equity": 1000, "week": R.iso_week(DAY), "week_start_equity": 1000}
     ok = lambda st=base, eq=1000, **kw: R.entry_block(st, kw.get("now", now), eq, 1000, kw.get("pos", False), kw.get("fomc", set()))
@@ -186,6 +193,7 @@ def test_losing_streak_pauses_two_days_then_standard_only(monkeypatch):
     monkeypatch.setattr(S, "DAILY_LOSS", 0.20); monkeypatch.setattr(S, "WEEKLY_LOSS", 0.30)
     monkeypatch.setattr(S, "MAX_TRADES_DAY", 2); monkeypatch.setattr(S, "MAX_TRADES_WEEK", 8)
     monkeypatch.setattr(S, "STREAK_PAUSE_DAYS", 2)          # the limits as they were (now off by default)
+    monkeypatch.setattr(S, "KILL_PCT", 0.50); monkeypatch.setattr(S, "MAX_OPEN", 1)
     st = {}
     for _ in range(3):
         st = R.after_close(st, "loss", DAY)
@@ -323,20 +331,20 @@ def test_trade_lifecycle_buy_tp1_then_stop(world):
     assert log["buys"] == [("NVDA261120C00190000", 2)]                 # 50% of $1,000 / $208 = 2 contracts
     assert log["stops"][0] == ("NVDA261120C00190000", 2, round(2.04 * 0.7, 2))
     assert any(t.startswith("BUY ") for t, _ in sent)
-    assert "one position" in R.entry_block(store.state(), clock["now"], 1000, 1000, True, set())
+    assert R.busy_roots(store.positions()) == {"NVDA"}
     # +45%: take profit 1 sells half and moves the stop to breakeven
     clock["now"] = at("10:20")
     feed["bars"]["NVDA"] = bars([100, 100.3, 100.1, 100.2, 101.5, 102, 102.5, 103, 103.2])
     feed["quote"] = (2.94, 2.98)
     r.tick()
     assert log["sells"] == [("NVDA261120C00190000", 1)]
-    p = store.get("position")
+    p = _pos()
     assert p["qty"] == 1 and p["tp1_done"] and p["stop"] == 2.04 and log["stops"][-1][2] == 2.04
     # the breakeven stop fills at Alpaca
     fc.orders[p["stop_id"]] = types.SimpleNamespace(status="filled", filled_qty=1, filled_avg_price=2.0)
     clock["now"] = at("10:40")
     r.tick()
-    assert store.get("position") is None
+    assert _pos() is None
     t = store.closed_trades()[0]
     assert t["pnl"] == pytest.approx((2.94 - 2.04) * 100 + (2.0 - 2.04) * 100) and t["kind"] == "stop"
     assert t["slip"] is None                                        # breakeven stop, not the planned -30%
@@ -355,16 +363,17 @@ def test_claude_unavailable_rules_still_trade_at_standard(world, monkeypatch):
     fc, clock, feed, log, sent = world
     monkeypatch.setattr(brain, "review", lambda payload: None)
     runner.Runner(fc).tick()
-    assert log["buys"] and store.get("position")["tier"] == "standard"
+    assert log["buys"] and _pos()["tier"] == "standard"
 
 
-def test_kill_floor_and_phone_commands(world):
+def test_kill_floor_and_phone_commands(world, monkeypatch):
+    monkeypatch.setattr(S, "KILL_PCT", 0.50)                 # off by default since 2026-12-01; still works when set
     fc, clock, feed, log, sent = world
     r = runner.Runner(fc)
     r.tick()
     fc.equity = 480
     r.tick()
-    assert store.state()["killed"] and log["sells"] and store.get("position") is None
+    assert store.state()["killed"] and log["sells"] and _pos() is None
     assert any(t.startswith("KILLED") for t, _ in sent)
     r.handle("resume")
     assert not store.state()["killed"]
@@ -376,11 +385,11 @@ def test_stop_replaced_each_morning(world):
     fc, clock, feed, log, sent = world
     r = runner.Runner(fc)
     r.tick()
-    p = store.get("position")
+    p = _pos()
     fc.orders[p["stop_id"]] = types.SimpleNamespace(status="expired", filled_qty=0, filled_avg_price=None)
     clock["now"] = at("09:35", date(2026, 11, 19))
     r.tick()
-    assert len(log["stops"]) == 2 and store.get("position")["stop_id"] == "stop2"
+    assert len(log["stops"]) == 2 and _pos()["stop_id"] == "stop2"
 
 
 def test_scorecard_subtracts_real_costs():
@@ -470,7 +479,7 @@ def test_cost_log_written_and_patient_exit(world):
     feed["quote"] = (2.94, 2.98)
     r.tick()
     assert log["urgent"] == [False]                                 # take profit uses the patient ladder
-    p = store.get("position")
+    p = _pos()
     assert p["exit_q"] == 1 and p["exit_slip_q"] == pytest.approx(0.02)
     r.handle("close")
     assert log["urgent"][-1] is True                                # your 'close' sells at market
@@ -484,7 +493,7 @@ def test_missing_stop_alerts_once(world, monkeypatch):
     fc, clock, feed, log, sent = world
     r = runner.Runner(fc)
     r.tick()
-    p = store.get("position")
+    p = _pos()
     fc.orders[p["stop_id"]] = types.SimpleNamespace(status="canceled", filled_qty=0, filled_avg_price=None)
     alerts = []
     monkeypatch.setattr(B, "alert", lambda msg, title="": alerts.append(msg))
@@ -501,12 +510,12 @@ def test_startup_adopts_a_position_the_memory_lost(world):
     fc.avg["NVDA261120C00190000"] = 2.10
     r = runner.Runner(fc)
     r.startup()
-    p = store.get("position")
+    p = _pos()
     assert p["qty"] == 2 and p["entry"] == 2.10 and p["setup"] == "recovered" and p["stop"] == round(2.10 * 0.7, 2)
     assert any(t.startswith("RECOVERED ") for t, _ in sent)
     fc.positions["NVDA261120C00190000"] = 1
     runner.Runner(fc).startup()
-    assert store.get("position")["qty"] == 1
+    assert _pos()["qty"] == 1
 
 
 def test_phone_command_needs_pin(world, monkeypatch):
@@ -676,7 +685,7 @@ def test_unfilled_exit_keeps_the_trade_and_re_places_the_stop(monkeypatch, isola
     p = _open()
     r.set_position(p)
     r.exit(p, R.Exit(2, "stop hit", "stop"), 1.5, 1.6)
-    kept = store.get("position")
+    kept = _pos()
     assert kept and kept["qty"] == 2 and store.closed_trades() == []       # not booked as closed
     assert kept["stop_id"] and cl.orders[kept["stop_id"]].status == "accepted"   # protected again
 
@@ -690,7 +699,7 @@ def test_partial_exit_books_only_what_sold(world):
     r.set_position(p)
     log["fill_limit"] = 1
     r.exit(p, R.Exit(2, "time stop", "time"), 2.5, 2.6)
-    kept = store.get("position")
+    kept = _pos()
     assert kept["qty"] == 1 and not kept["tp1_done"] and kept["realized"] == pytest.approx(50)
     assert store.closed_trades() == []
 
@@ -699,11 +708,11 @@ def test_alpaca_hiccup_is_not_mistaken_for_a_closed_trade(world):
     fc, clock, feed, log, sent = world
     r = runner.Runner(fc)
     r.tick()
-    assert store.get("position")
+    assert _pos()
     fc.get_open_position = lambda s: (_ for _ in ()).throw(TimeoutError("read timed out"))
     clock["now"] = at("10:00")
     r.tick_safely()
-    assert store.get("position") and store.closed_trades() == []
+    assert _pos() and store.closed_trades() == []
 
 
 def test_claude_timeout_in_the_morning_does_not_block_exits(world, monkeypatch):
@@ -718,7 +727,7 @@ def test_claude_timeout_in_the_morning_does_not_block_exits(world, monkeypatch):
     monkeypatch.setattr(brain, "game_plan", boom)
     clock["now"] = at("15:50")                             # past the 15:45 time stop
     r.tick_safely()
-    assert log["sells"] and store.get("position") is None
+    assert log["sells"] and _pos() is None
     assert (store.get("prep") or {}).get("day") == DAY.isoformat()   # stored, not retried every tick
 
 
@@ -732,14 +741,14 @@ def test_stale_memory_adopts_the_real_position_instead_of_buying(world):
     r.tick()                                               # X recorded gone
     r.tick()                                               # a signal fires: adopt Y, don't buy
     assert log["buys"] == []
-    assert (store.get("position") or {}).get("symbol") == "NVDA261127C00190000"
+    assert (_pos() or {}).get("symbol") == "NVDA261127C00190000"
 
 
 def test_unknown_stop_state_does_not_stack_a_second_stop(world, monkeypatch):
     fc, clock, feed, log, sent = world
     r = runner.Runner(fc)
     r.tick()
-    old = store.get("position")["stop_id"]
+    old = _pos()["stop_id"]
     n_stops = len(log["stops"])
     real_get = fc.get_order_by_id
     calls = {"n": 0}
@@ -752,7 +761,7 @@ def test_unknown_stop_state_does_not_stack_a_second_stop(world, monkeypatch):
     fc.get_order_by_id = flaky
     clock["now"] = at("10:00")
     r.tick()
-    assert store.get("position")["stop_id"] == old and len(log["stops"]) == n_stops
+    assert _pos()["stop_id"] == old and len(log["stops"]) == n_stops
 
 
 def test_quantity_mismatch_is_fixed_during_the_session(world):
@@ -762,7 +771,7 @@ def test_quantity_mismatch_is_fixed_during_the_session(world):
     fc.positions["NVDA261120C00190000"] = 1                 # half the stop filled, then the order expired
     clock["now"] = at("10:00")
     r.tick()
-    p = store.get("position")
+    p = _pos()
     assert p["qty"] == 1 and log["stops"][-1][1] == 1
 
 
@@ -775,6 +784,7 @@ def test_kill_sells_what_alpaca_holds_even_if_memory_forgot(world):
 
 
 def test_zero_deposits_warns_instead_of_silently_disabling_the_floor(world, monkeypatch):
+    monkeypatch.setattr(S, "KILL_PCT", 0.50)
     fc, clock, feed, log, sent = world
     monkeypatch.setattr(B, "net_deposits", lambda client: 0.0)
     alerts = []
@@ -962,7 +972,7 @@ def test_one_contract_winner_is_followed_on_paper(world, monkeypatch):
     feed["bars"]["NVDA"] = bars([100, 100.3, 100.1, 100.2, 101.5, 102, 102.5, 103, 103.2])
     feed["quote"] = (2.94, 2.98)
     r.tick()
-    assert store.get("position") is None
+    assert _pos() is None
     t = store.closed_trades()[0]
     assert t["kind"] == "tp1" and t["mfe"] == pytest.approx(2.96 / 2.04 - 1, abs=1e-3) and t["mae"] <= 0
     assert t["context"] and "time" in json.loads(t["context"])
@@ -1003,11 +1013,11 @@ def test_time_exit_still_happens_without_a_quote(world):
     fc, clock, feed, log, sent = world
     r = runner.Runner(fc)
     r.tick()
-    assert store.get("position")
+    assert _pos()
     clock["now"] = at("15:50")
     feed["quote"] = (0.0, 0.0)
     r.tick()
-    assert log["sells"] and store.get("position") is None
+    assert log["sells"] and _pos() is None
 
 
 def test_funnel_report_counts_where_setups_drop_out():
@@ -1037,7 +1047,7 @@ def test_pick_contract_reports_the_nearest_miss():
 def test_trades_record_whether_the_old_contract_rules_would_have_passed(world):
     fc, clock, feed, log, sent = world
     runner.Runner(fc).tick()
-    t = store.get("position")
+    t = _pos()
     assert t
     import sqlite3
     con = sqlite3.connect(S.DB_PATH)
@@ -1072,7 +1082,7 @@ def test_time_stop_exit_starts_the_hold_test(world):
     r.tick()
     clock["now"] = at("15:50")
     r.tick()
-    assert store.get("position") is None and store.closed_trades()[0]["kind"] == "time"
+    assert _pos() is None and store.closed_trades()[0]["kind"] == "time"
     holds = store.get("holds")
     assert holds and holds[0]["qty"] == 2 and holds[0]["hold_until"] > holds[0]["start_day"]
 
@@ -1284,6 +1294,7 @@ def test_manual_block_hours_and_limits(monkeypatch):
     monkeypatch.setattr(S, "DAILY_LOSS", 0.20); monkeypatch.setattr(S, "WEEKLY_LOSS", 0.30)
     monkeypatch.setattr(S, "MAX_TRADES_DAY", 2); monkeypatch.setattr(S, "MAX_TRADES_WEEK", 8)
     monkeypatch.setattr(S, "STREAK_PAUSE_DAYS", 2)          # the limits as they were (now off by default)
+    monkeypatch.setattr(S, "KILL_PCT", 0.50); monkeypatch.setattr(S, "MAX_OPEN", 1)
     st = {}
     assert R.manual_block(st, at("09:31"), 1000, 1000, False, set())
     assert R.manual_block(st, at("09:40"), 1000, 1000, False, set()) is None        # before the bot's 09:45
@@ -1316,13 +1327,13 @@ def test_your_pick_buys_with_the_normal_stop_and_exits(world, monkeypatch):
     assert log["buys"] == []                                          # the bot itself passed
     r.handle("buy", "buy AMD 150C 11/20 qty 1 1k")
     assert log["buys"] == [("AMD261120C00150000", 1)]
-    p = store.get("position")
+    p = _pos()
     assert p["setup"] == "manual" and p["root"] == "AMD" and p["stop"] == round(2.04 * 0.7, 2) and p["level"] is None
     assert "AMD" in store.get("manual_roots") and store.state()["trades_day"] == 1
     assert any(t.startswith("BUY AMD") for t, _ in sent)
     assert any("Your pick" in b for _, b in sent)
-    r.handle("buy", "buy AMD 155C 11/20 1k")                         # a second one is refused
-    assert len(log["buys"]) == 1 and any("one position" in b for _, b in sent)
+    r.handle("buy", "buy AMD 150C 11/20 1k")                         # the same contract twice is refused
+    assert len(log["buys"]) == 1 and any("already hold" in b for _, b in sent)
     # the same take-profit rule as the bot's own trades
     clock["now"] = at("10:20")
     feed["bars"]["AMD"] = bars([150] * 9)
@@ -1348,7 +1359,7 @@ def test_less_picky_day_takes_a_b_and_ignores_spy(world, monkeypatch):
     r.handle("loose")
     assert R.loose_on(store.state(), clock["now"].date())
     r.tick()
-    assert log["buys"] and store.get("position")["setup"].startswith("orb")
+    assert log["buys"] and _pos()["setup"].startswith("orb")
     assert any("less picky" in b for _, b in sent)
     r.handle("strict")
     assert not R.loose_on(store.state(), clock["now"].date())
@@ -1413,15 +1424,73 @@ def test_answer_chain_publishes_to_the_chain_topic(world, monkeypatch):
 
 
 def test_no_trade_caps_or_loss_pauses_by_default():
-    """2026-12-01, David: unlimited trades, no daily/weekly loss pause, no losing-streak pause. The kill floor and
-    one position at a time still apply."""
+    """2026-12-01, David: unlimited trades, no daily/weekly loss pause, no losing-streak pause, no kill floor and
+    no limit on open trades. Hours, pause and the 'kill 1k' command still apply."""
     now = at("10:30")
     st = {"day": DAY.isoformat(), "day_start_equity": 1000, "week": R.iso_week(DAY), "week_start_equity": 1000,
           "trades_day": 25, "trades_week": 90}
     assert R.entry_block(st, now, 600, 1000, False, set()) is None             # down 40% today, 25 trades: still on
-    assert R.entry_block(st, now, 500, 1000, False, set()).startswith("KILL")  # the kill floor stays
-    assert R.entry_block(st, now, 900, 1000, True, set()) == "one position at a time"
+    assert R.entry_block(st, now, 300, 1000, 0, set()) is None                 # no kill floor
+    assert R.entry_block(st, now, 900, 1000, 5, set()) is None                 # five trades open: still on
+    assert R.entry_block({**st, "killed": True}, now, 900, 1000, 0, set()).startswith("killed")
+    assert R.entry_block({**st, "paused": True}, now, 900, 1000, 0, set()) == "paused from phone"
     streak = {}
     for _ in range(5):
         streak = R.after_close(streak, "loss", DAY)
     assert not streak.get("pause_until") and R.entry_block({**st, **streak}, now, 900, 1000, False, set()) is None
+
+
+def test_reconcile_many_and_busy_roots():
+    a, b = {"symbol": "NVDA261120C00190000", "qty": 2, "root": "NVDA"}, {"symbol": "AMD261120P00150000", "qty": 1, "root": "AMD"}
+    held = {"NVDA261120C00190000": 2, "AMD261120P00150000": 3, "QQQ261120P00500000": 1}
+    assert R.reconcile_many([a, b], held) == [("ok", a["symbol"]), ("resize", b["symbol"]), ("adopt", "QQQ261120P00500000")]
+    assert R.reconcile_many([a], {}) == [("gone", a["symbol"])]
+    assert R.reconcile_many([], {}) == []
+    assert R.busy_roots([a, b]) == {"NVDA", "AMD"}
+
+
+def test_old_single_position_memory_is_read_and_moved(isolated):
+    store.put("position", {"trade_id": 1, "symbol": "NVDA261120C00190000", "root": "NVDA"})
+    assert [p["trade_id"] for p in store.positions()] == [1]
+    store.save_positions(store.positions() + [{"trade_id": 2, "symbol": "AMD261120C00150000", "root": "AMD"}])
+    assert [p["trade_id"] for p in store.positions()] == [1, 2] and store.get("position") is None
+
+
+def test_several_trades_open_at_once(world):
+    """2026-12-01, David: no one-trade-at-a-time rule. Each trade gets 50% of the account, capped by the cash
+    left, with its own stop; one trade per stock; every open trade is managed; kill sells them all."""
+    fc, clock, feed, log, sent = world
+    r = runner.Runner(fc)
+    r.tick()
+    assert log["buys"] == [("NVDA261120C00190000", 2)]
+    # the NVDA setup comes round again while the NVDA trade is open: skipped, not doubled
+    r.st["seen"] = []
+    r.tick()
+    assert len(log["buys"]) == 1 and any(e["kind"] == "skip:held" for e in store.events())
+    # your own pick on another stock opens beside it, with the normal size
+    fc.cash = 590.0                                                   # Alpaca's cash after the first buy
+    r.handle("buy", "buy AMD 150C 11/20 1k")
+    assert log["buys"][-1] == ("AMD261120C00150000", 2)               # min(50% of $1,000, $590) / $204 = 2
+    assert sorted(p["root"] for p in store.positions()) == ["AMD", "NVDA"]
+    assert {s for s, _, _ in log["stops"]} == {"NVDA261120C00190000", "AMD261120C00150000"}
+    # with only $150 cash left, a third trade cannot be sized
+    fc.cash = 150.0
+    r.handle("buy", "buy AMD 145C 11/20 1k")
+    assert len(log["buys"]) == 2 and any("budget" in b for _, b in sent)
+    # both are managed: the 15:45 time stop sells both
+    feed["bars"]["AMD"] = bars([150] * 9)
+    clock["now"] = at("15:50")
+    r.tick()
+    assert {s for s, _ in log["sells"]} == {"NVDA261120C00190000", "AMD261120C00150000"}
+    assert store.positions() == [] and len(store.closed_trades()) == 2
+
+
+def test_kill_command_sells_every_open_trade(world):
+    fc, clock, feed, log, sent = world
+    r = runner.Runner(fc)
+    r.tick()
+    r.handle("buy", "buy AMD 150C 11/20 1k")
+    assert len(store.positions()) == 2
+    r.handle("kill")
+    assert store.positions() == [] and store.state()["killed"]
+    assert {s for s, _ in log["sells"]} >= {"NVDA261120C00190000", "AMD261120C00150000"}

@@ -287,19 +287,20 @@ def iso_week(d: date) -> str:
     return f"{y}-W{w:02d}"
 
 
-def entry_block(st: dict, now: datetime, equity: float, deposits: float, has_position: bool,
+def entry_block(st: dict, now: datetime, equity: float, deposits: float, open_count: int,
                 fomc_days: set, close: time | None = None, start: str | None = None, end: str | None = None) -> str | None:
     """Why no new trade may open right now (None = allowed). `now` is New York time,
-    `close` today's market close (earlier on half days). start/end override the entry hours."""
+    `close` today's market close (earlier on half days). start/end override the entry hours.
+    open_count is how many trades are open now (only matters when MAX_OPEN is set)."""
     today = now.date().isoformat()
     if st.get("killed"):
         return "killed (send 'resume 1k' to restart)"
-    if deposits > 0 and equity <= deposits * S.KILL_PCT:
+    if S.KILL_PCT and deposits > 0 and equity <= deposits * S.KILL_PCT:
         return "KILL: equity at or below the account floor"
     if st.get("paused"):
         return "paused from phone"
-    if has_position:
-        return "one position at a time"
+    if S.MAX_OPEN and open_count >= S.MAX_OPEN:
+        return "one position at a time" if S.MAX_OPEN == 1 else f"{S.MAX_OPEN} trades already open (the most at once)"
     if not (hm(start or S.NEWS_START) <= now.time() and close_adjusted(now, close).time() < hm(end or S.ENTRY_END)):
         return "outside entry hours" if not start else f"outside hours for your own picks ({start} to 45 min before the close)"
     if today in fomc_days and between(now, "13:30", "14:30"):
@@ -640,11 +641,11 @@ def manual_problems(info: dict, bid: float, ask: float, today: date, next_tradin
     return bad
 
 
-def manual_block(st: dict, now: datetime, equity: float, deposits: float, has_position: bool,
+def manual_block(st: dict, now: datetime, equity: float, deposits: float, open_count: int,
                  fomc_days: set, close: time | None = None) -> str | None:
     """The same limits as the bot's own entries, but your pick may be bought from 09:35 until 45 minutes
     before the close (15:15, or 12:15 on a half day); the bot's own setups stop at 14:30."""
-    return entry_block(st, now, equity, deposits, has_position, fomc_days, close, start="09:35", end="15:15")
+    return entry_block(st, now, equity, deposits, open_count, fomc_days, close, start="09:35", end="15:15")
 
 
 def parse_chain_request(text: str, today: date) -> dict | None:
@@ -834,6 +835,19 @@ def reconcile(local: dict | None, held: dict) -> tuple:
     return "ok", None
 
 
+def reconcile_many(local: list, held: dict) -> list:
+    """reconcile() for several open trades: one (action, symbol) per remembered trade, plus ('adopt', symbol)
+    for every option Alpaca holds that the memory does not know."""
+    out = [reconcile(p, held) for p in local]
+    mine = {p["symbol"] for p in local}
+    return out + [("adopt", s) for s in sorted(held) if s not in mine and held[s] > 0 and parse_occ(s)]
+
+
+def busy_roots(positions: list) -> set:
+    """Stocks the bot already has an open trade in. The bot opens at most one trade per stock at a time."""
+    return {p["root"] for p in positions}
+
+
 def bot_buys_since(orders: list, since_iso: str) -> int:
     """How many Portfolio 1k entries filled at or after since_iso (UTC ISO). orders: dicts with
     client_order_id, side, status, filled_at. Used to rebuild the trade counters if memory was lost."""
@@ -851,7 +865,7 @@ def bot_buys_since(orders: list, since_iso: str) -> int:
 
 SKIP_LABELS = {"skip:spy": "SPY was moving the other way", "skip:contract": "no option passed the spread/OI/expiry filters",
                "skip:claude": "Claude said no", "skip:size": "one contract cost more than the budget",
-               "skip:fill": "order didn't fill in 60 s"}
+               "skip:fill": "order didn't fill in 60 s", "skip:held": "already in a trade on that stock"}
 
 
 def near_miss(events: list, examples: int = 3) -> str:

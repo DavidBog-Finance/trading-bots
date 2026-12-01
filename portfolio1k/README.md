@@ -2,16 +2,18 @@
 
 Buys 2-7 day calls or puts (single stocks: up to 14 days) on SPY, QQQ, IWM and 9 big, heavily traded stocks
 (AAPL, NVDA, AMZN, GOOGL, TSLA, AMD, PLTR, MSFT, HOOD) when one of three setups fires
-(opening-range breakout, trend pullback, strong news) and Claude agrees. One trade at a time,
+(opening-range breakout, trend pullback, strong news) and Claude agrees. Several trades can be open at once
+(one per stock),
 a stop resting at Alpaca from the moment it fills, take profits at +40% (half) and +80%,
 a setup stop, a 3:45 pm New York time stop, and nothing held into expiry or earnings.
 Full plan: the "Portfolio 1k: options-only plan" doc. Paper first: 6+ weeks and 40+ trades.
 
 | Hard limit (code, not Claude) | Value |
 |---|---|
-| Account floor (kill) | 50% of net deposits |
+| Account floor (kill) | Off since 2026-12-01 (owner's call: the $1k is treated as already spent; was 50% of net deposits; `P1K_KILL_PCT=0.50` brings it back). The `kill` phone command still sells everything and stops |
 | Daily / weekly loss pause | Off since 2026-12-01 (owner's call; was -20% / -30%; `P1K_DAILY_LOSS`, `P1K_WEEKLY_LOSS`) |
-| Trades | No daily or weekly cap since 2026-12-01 (was 2 / 8; `P1K_MAX_TRADES_DAY`, `P1K_MAX_TRADES_WEEK`); one open at a time |
+| Trades | No daily or weekly cap since 2026-12-01 (was 2 / 8; `P1K_MAX_TRADES_DAY`, `P1K_MAX_TRADES_WEEK`) |
+| Open at once | No cap since 2026-12-01 (was 1; `P1K_MAX_OPEN`). One trade per stock. Each trade is sized at 50% of equity but never more than the cash left, so in practice about two fit at once and the next opens when cash frees up |
 | Size | 50% of equity (stop -30%) on every trade, A+ included. Full port (100%, stop -25%) is retired; it can come back only if the owner sets `P1K_FULL_PORT=true` or sends `full` |
 | Losing streak | No pause since 2026-12-01 (was 2 trading days after 3 losses; `P1K_STREAK_PAUSE_DAYS`). Claude's nightly notes and grades read the losses |
 | Contract | delta 0.40-0.55, open interest 1,000+ (or 100+ with 1,000+ traded today), spread <= 5% of mid (ETFs: $0.03 or 2% of mid, whichever is larger), volume 500+ when known |
@@ -189,7 +191,8 @@ starts and pings `/fail` if the run fails, so healthchecks.io can warn you when 
   the same stop, take-profits, trailing stop and end-of-day exits as its own trades. Claude does not grade it and
   the bot's contract filters do not apply; it only refuses a broken quote (spread over 25%, `P1K_MANUAL_MAX_SPREAD_PCT`),
   an option expiring by the next trading day or more than 60 days out, or one contract costing more than the budget.
-  Every account limit still applies (kill floor, one trade at a time, and any loss pause or trade cap that is switched on), and it buys
+  Every account limit still applies (hours, pause, and any kill floor, open-trade limit, loss pause or trade cap that is
+  switched on), a contract you already hold is refused, and it buys
   from 09:35 until 45 minutes before the close. Any ticker works, also off the watchlist. It shows as setup "Your pick".
 - **Home-screen app:** the published page now has an app icon and manifest. On iPhone: open the page in Safari,
   Share > Add to Home Screen. It then opens full screen from its own icon, like an app; tick "Remember on this

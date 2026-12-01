@@ -22,7 +22,10 @@ def _l(name, default):
 # filters on both sides after the loosening (median spreads 8-17% of mid, open interest under 60), so their setups
 # could never become trades; the new three had the tightest chains of a 10-name bench probe. The scorecard button
 # keeps probing the dropped names (P1K_PROBE_SYMBOLS) so they can come back.
-WATCHLIST = _l("WATCHLIST", "SPY,QQQ,IWM,AAPL,NVDA,AMZN,GOOGL,TSLA,AMD,PLTR,NFLX,HOOD")
+# 2026-12-01 market-hours probe (10:46 ET): NFLX failed on both sides (nearest misses: spread 6% and 11% of mid),
+# while MSFT passed on both (the 11/30 numbers were off-hours quotes). NFLX swapped back out for MSFT; NFLX joins
+# the bench.
+WATCHLIST = _l("WATCHLIST", "SPY,QQQ,IWM,AAPL,NVDA,AMZN,GOOGL,TSLA,AMD,PLTR,MSFT,HOOD")
 ETFS = {"SPY", "QQQ", "IWM"}             # no earnings; tight $0.03 spread rule
 
 # Contract filters ("What to trade")

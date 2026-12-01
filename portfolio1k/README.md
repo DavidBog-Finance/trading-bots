@@ -1,7 +1,7 @@
 # Portfolio 1k: options-only day-trading agent
 
 Buys 2-7 day calls or puts (single stocks: up to 14 days) on SPY, QQQ, IWM and 9 big, heavily traded stocks
-(AAPL, NVDA, AMZN, GOOGL, TSLA, AMD, PLTR, NFLX, HOOD) when one of three setups fires
+(AAPL, NVDA, AMZN, GOOGL, TSLA, AMD, PLTR, MSFT, HOOD) when one of three setups fires
 (opening-range breakout, trend pullback, strong news) and Claude agrees. One trade at a time,
 a stop resting at Alpaca from the moment it fills, take profits at +40% (half) and +80%,
 a setup stop, a 3:45 pm New York time stop, and nothing held into expiry or earnings.
@@ -174,7 +174,8 @@ starts and pings `/fail` if the run fails, so healthchecks.io can warn you when 
   your PIN, and GitHub buttons (start a trading run, refresh the page, status, sell, kill) that need a fine-grained
   GitHub token with only "Actions: read and write" on this repo, pasted once and kept only in your phone's browser.
   On your computer: `DASHBOARD_PASSWORD=... python -m portfolio1k dashboard --out site`.
-- **Watchlist swap:** MSFT, META and AVGO are out, PLTR, NFLX and HOOD are in. The old three failed the contract
+- **Watchlist swap:** META and AVGO are out, PLTR and HOOD are in (NFLX was tried and swapped back for MSFT after the
+  first market-hours probe on 2026-12-01: NFLX failed on both sides, MSFT passed on both). The old three failed the contract
   filters on both sides even after the Nov 30 loosening (median spread 8-17% of the mid, open interest under 60),
   so their setups could never become trades. The scorecard button keeps probing a bench of names, the dropped
   three included (`P1K_PROBE_SYMBOLS`), so the watchlist can follow how option chains actually pass the filters.

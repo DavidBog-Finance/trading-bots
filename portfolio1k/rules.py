@@ -647,6 +647,63 @@ def manual_block(st: dict, now: datetime, equity: float, deposits: float, has_po
     return entry_block(st, now, equity, deposits, has_position, fomc_days, close, start="09:35", end="15:15")
 
 
+def parse_chain_request(text: str, today: date) -> dict | None:
+    """'chain NVDA', 'chain nvda 2026-12-12 #k3x9' -> {"sym", "expiry" (date or None), "rid"}. None if not a
+    chain request. Read-only (it only fetches prices), so it needs no PIN."""
+    words = (text or "").split()
+    if not words or words[0].lower() != "chain" or len(words) < 2:
+        return None
+    sym = words[1].upper()
+    if not sym.isalpha() or len(sym) > 6:
+        return None
+    out = {"sym": sym, "expiry": None, "rid": ""}
+    for w in words[2:]:
+        if w.startswith("#"):
+            out["rid"] = w[1:13]
+        else:
+            try:
+                out["expiry"] = date.fromisoformat(w)
+            except ValueError:
+                pass
+    return out
+
+
+def chain_payload(sym: str, spot: float | None, expiries: list, expiry: date | None, rows: list, rid: str = "",
+                  today: date | None = None, next_trading_day: date | None = None, n: int = 24,
+                  limit: int = 3900) -> dict:
+    """The option chain the dashboard shows, small enough for one ntfy message (4 KB).
+    rows: {strike, side 'C'/'P', bid, ask, delta, iv, oi}. Keeps the n strikes nearest the share price
+    (fewer if it would not fit). Each side lists [strike, bid, ask, delta, iv, open interest, ok], where ok = 1
+    when the contract would also pass the bot's own filters (2 = passes 'less picky' only)."""
+    import json as _json
+    strikes = sorted({r["strike"] for r in rows})
+    center = spot if spot else (strikes[len(strikes) // 2] if strikes else 0)
+    near = sorted(sorted(strikes, key=lambda k: abs(k - center))[:n])
+
+    def row(r):
+        c = {"expiry": expiry, "delta": r.get("delta"), "bid": r.get("bid"), "ask": r.get("ask"),
+             "oi": r.get("oi"), "volume": None}
+        ok = 0
+        if today and expiry:
+            ok = 1 if not contract_problems(c, sym, today, None, next_trading_day) else \
+                2 if not contract_problems(c, sym, today, None, next_trading_day, loose=True) else 0
+        d = r.get("delta")
+        return [r["strike"], round(r.get("bid") or 0, 2), round(r.get("ask") or 0, 2),
+                round(abs(d), 2) if d is not None else None, round(r["iv"], 2) if r.get("iv") else None,
+                int(r.get("oi") or 0), ok]
+
+    while True:
+        keep = set(near)
+        body = {"rid": rid, "sym": sym, "spot": round(spot, 2) if spot else None,
+                "expiries": [e.isoformat() for e in expiries][:16], "expiry": expiry.isoformat() if expiry else None,
+                "calls": [row(r) for r in sorted(rows, key=lambda r: r["strike"]) if r["side"] == "C" and r["strike"] in keep],
+                "puts": [row(r) for r in sorted(rows, key=lambda r: r["strike"]) if r["side"] == "P" and r["strike"] in keep]}
+        if len(_json.dumps(body, separators=(",", ":"))) <= limit or len(near) <= 4:
+            return body
+        drop = max(near, key=lambda k: abs(k - center))
+        near.remove(drop)
+
+
 # ---------- rebuilding memory from Alpaca ----------
 
 def parse_occ(symbol: str) -> dict | None:

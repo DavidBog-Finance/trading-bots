@@ -95,6 +95,52 @@ def candidates(trading_client, underlying: str, direction: str, spot: float, tod
     return rows
 
 
+def latest_price(symbol: str) -> float | None:
+    from alpaca.data.requests import StockLatestTradeRequest
+    try:
+        t = _stocks().get_stock_latest_trade(StockLatestTradeRequest(symbol_or_symbols=symbol, feed=DataFeed.IEX))
+        return float(t[symbol].price)
+    except Exception as e:
+        B.log.info("[1k] latest price for %s failed: %s", symbol, e)
+        return None
+
+
+def chain_view(trading_client, underlying: str, expiry: date | None, today: date, max_days: int = 60) -> tuple:
+    """(share price, expiry dates, chosen expiry, rows) for the dashboard's option chain. rows hold both calls
+    and puts for ONE expiry within 15% of the share price: strike, side, bid, ask, delta, iv, open interest."""
+    spot = latest_price(underlying)
+    lo, hi = (spot * 0.85, spot * 1.15) if spot else (None, None)
+    req = dict(underlying_symbols=[underlying], expiration_date_gte=today,
+               expiration_date_lte=today + timedelta(days=max_days), limit=1000)
+    if spot:
+        req.update(strike_price_gte=f"{lo:.2f}", strike_price_lte=f"{hi:.2f}")
+    contracts = trading_client.get_option_contracts(GetOptionContractsRequest(**req)).option_contracts or []
+    expiries = sorted({c.expiration_date for c in contracts})
+    if not expiries:
+        return spot, [], None, []
+    if expiry not in expiries:
+        later = [e for e in expiries if (e - today).days >= S.MIN_DTE]
+        expiry = later[0] if later else expiries[0]
+    oi = {c.symbol: float(c.open_interest or 0) for c in contracts if c.expiration_date == expiry}
+    creq = dict(underlying_symbol=underlying, feed=option_feed(), expiration_date=expiry)
+    if spot:
+        creq.update(strike_price_gte=lo, strike_price_lte=hi)
+    chain = _options().get_option_chain(OptionChainRequest(**creq))
+    from portfolio1k.rules import parse_occ
+    rows = []
+    for sym, snap in chain.items():
+        info = parse_occ(sym)
+        if not info or not snap.latest_quote:
+            continue
+        q = snap.latest_quote
+        rows.append({"strike": info["strike"], "side": "C" if info["direction"] == "call" else "P",
+                     "bid": float(q.bid_price or 0), "ask": float(q.ask_price or 0),
+                     "delta": snap.greeks.delta if snap.greeks else None,
+                     "iv": float(snap.implied_volatility) if getattr(snap, "implied_volatility", None) else None,
+                     "oi": oi.get(sym, 0.0)})
+    return spot, expiries, expiry, rows
+
+
 def add_volume(rows: list, today: date):
     """Today's contract volume from option daily bars (best effort; None if the feed doesn't have it)."""
     near = [r for r in rows if r["delta"] is not None and 0.3 <= abs(r["delta"]) <= 0.65][:100]

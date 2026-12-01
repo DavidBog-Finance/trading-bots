@@ -694,6 +694,63 @@ class Runner:
         self.save()
         return True
 
+    # ---------- live option chains for the dashboard's Trade screen ----------
+    def answer_chain(self, text: str, sent: float) -> dict | None:
+        """Answer one 'chain NVDA [date] #id' request: fetch the chain and publish it to
+        <CONTROL_TOPIC>-chain, where the dashboard picks it up. Requests older than a minute are skipped."""
+        req = R.parse_chain_request(text, now_et().date())
+        if not req or time.time() - sent > 60:
+            return None
+        today = now_et().date()
+        try:
+            spot, exps, exp, rows = data.chain_view(self.client, req["sym"], req["expiry"], today)
+            body = R.chain_payload(req["sym"], spot, exps, exp, rows, req["rid"], today, getattr(self, "next_day", None))
+            if not exps:
+                body["error"] = f"no options found for {req['sym']}"
+        except Exception as e:
+            B.log.warning("[1k] chain for %s failed: %s", req["sym"], e)
+            body = {"rid": req["rid"], "sym": req["sym"], "error": f"could not load {req['sym']} ({type(e).__name__})"}
+        urllib.request.urlopen(urllib.request.Request(
+            f"https://ntfy.sh/{C.CONTROL_TOPIC}-chain", data=json.dumps(body, separators=(",", ":")).encode(),
+            headers={"Title": f"chain {req['sym']}", "Priority": "min"}), timeout=10)
+        return body
+
+    def serve_chains(self):
+        """Background thread while the bot runs: listens to the control topic as a stream, so a chain lookup
+        from the dashboard is answered within a second or two (orders still go through the normal command
+        loop with its PIN check). It never trades; it only reads prices."""
+        if not C.CONTROL_TOPIC:
+            return
+
+        def loop():
+            since, wait = str(int(time.time())), 2
+            while True:
+                try:
+                    url = f"https://ntfy.sh/{C.CONTROL_TOPIC}/json?since={since}"
+                    with urllib.request.urlopen(url, timeout=120) as r:
+                        wait = 2
+                        for line in r:
+                            try:
+                                msg = json.loads(line)
+                            except ValueError:
+                                continue
+                            if msg.get("event") != "message":
+                                continue
+                            since = msg.get("id") or since
+                            text = msg.get("message") or ""
+                            if text.lower().startswith("chain "):
+                                try:
+                                    self.answer_chain(text, float(msg.get("time") or time.time()))
+                                except Exception as e:
+                                    B.log.warning("[1k] chain answer failed: %s", e)
+                except Exception as e:
+                    B.log.info("[1k] chain listener reconnecting (%s)", type(e).__name__)
+                    time.sleep(wait)
+                    wait = min(wait * 2, 60)
+
+        import threading
+        threading.Thread(target=loop, name="chains", daemon=True).start()
+
     # ---------- your own pick ("buy" from the phone or the dashboard) ----------
     def manual_buy(self, text: str):
         """Buy the option you named, with the normal size (50%), stop, take-profits, trailing and time exits.
@@ -1016,6 +1073,7 @@ class Runner:
                 self.tick_safely()  # still answers phone commands and sends the summary
                 return
         B.log.info("[1k] running%s", f" until {end_et:%H:%M} New York" if end_et else " (always on)")
+        self.serve_chains()
         while True:
             self.tick_safely()
             if end_et and now_et() >= end_et:

@@ -14,7 +14,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
-:root{
+:root{--opt:#ff5a1f;
   --bg:#f4f5f7;--panel:#ffffff;--panel2:#f8f9fb;--ink:#14161a;--ink2:#4a505b;--muted:#7a808c;--line:#e6e8ec;
   --brand:#3b5bdb;--brand-ink:#fff;--up:#0f9d58;--up-bg:#e7f6ee;--down:#d93025;--down-bg:#fdecea;--warn:#b26a00;--warn-bg:#fff4e0;
   --shadow:0 1px 2px rgba(16,24,40,.04),0 1px 3px rgba(16,24,40,.06);--r:14px}
@@ -35,9 +35,39 @@ header{position:sticky;top:0;z-index:5;background:color-mix(in srgb,var(--bg) 88
 .badge.warn{background:var(--warn-bg);color:var(--warn);border-color:transparent}
 .dot{width:7px;height:7px;border-radius:50%;background:currentColor}
 .spacer{flex:1}
-.tabs{display:flex;gap:4px;overflow-x:auto;scrollbar-width:none;padding-bottom:8px}.tabs::-webkit-scrollbar{display:none}
-.tab{border:0;background:transparent;color:var(--ink2);font:inherit;font-weight:500;padding:7px 12px;border-radius:9px;white-space:nowrap;cursor:pointer}
-.tab.on{background:var(--panel);color:var(--ink);box-shadow:var(--shadow);border:1px solid var(--line)}
+.menu{border:0;background:transparent;color:var(--ink);width:40px;height:40px;margin-left:-8px;border-radius:10px;display:grid;place-items:center;cursor:pointer;flex:none}
+.menu:active{background:var(--panel2)}
+.scrim{position:fixed;inset:0;background:rgba(10,12,16,.45);opacity:0;pointer-events:none;transition:opacity .2s;z-index:40}
+.drawer{position:fixed;top:0;bottom:0;left:0;width:min(300px,82vw);background:var(--panel);border-right:1px solid var(--line);transform:translateX(-102%);transition:transform .22s ease;z-index:41;padding:max(16px,env(safe-area-inset-top)) 12px max(16px,env(safe-area-inset-bottom));display:flex;flex-direction:column;overflow-y:auto}
+body.menu-open .scrim{opacity:1;pointer-events:auto}body.menu-open .drawer{transform:none}
+.dhead{display:flex;gap:10px;align-items:center;padding:4px 8px 16px}
+.navi{display:flex;align-items:center;gap:12px;width:100%;border:0;background:transparent;color:var(--ink2);font:inherit;font-weight:600;font-size:15px;padding:12px;border-radius:11px;cursor:pointer;text-align:left}
+.navi.on{background:var(--panel2);color:var(--ink)}.navi svg{flex:none;opacity:.85}
+.dfoot{margin-top:auto;border-top:1px solid var(--line);padding-top:8px}
+.srch{display:flex;gap:8px}.srch input{flex:1;text-transform:uppercase;font-weight:600}.srch .btn{flex:none}
+.qhead{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}.qsym{font-size:13px;font-weight:600;color:var(--muted)}.qpx{font-size:30px;font-weight:700;letter-spacing:-.02em;line-height:1.15}
+.hscroll{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;margin:12px -16px 0;padding:0 16px}.hscroll::-webkit-scrollbar{display:none}.hscroll .chip{flex:none;margin:0}
+.olist{margin:0 -16px -16px}.orow{display:flex;align-items:center;gap:12px;width:100%;border:0;border-top:1px solid var(--line);background:transparent;color:var(--ink);font:inherit;text-align:left;padding:16px;cursor:pointer}
+.orow:active{background:var(--panel2)}.orow .ol{flex:1;min-width:0}.ostrike{font-weight:500;font-size:20px;letter-spacing:-.01em;margin-bottom:6px;white-space:nowrap}.ostrike .tag{font-size:10.5px;vertical-align:3px}
+.ocols{display:flex;gap:22px;white-space:nowrap}.ocols .lab{font-size:13px;color:var(--muted)}.ocols .v{font-size:14px}
+.oright{flex:none;display:flex;flex-direction:column;align-items:flex-end;gap:6px}
+.opx{display:flex;align-items:stretch;border-radius:999px;border:1.5px solid var(--opt);color:var(--opt);font-weight:700;font-size:16px;overflow:hidden}
+.opx span{padding:8px 14px;min-width:78px;text-align:center}.opx i{font-style:normal;border-left:1.5px solid var(--opt);padding:8px 12px;font-size:18px;line-height:1}
+.ometa{font-size:12px;color:var(--muted);text-align:right}
+.spotline{padding:9px 16px;font-size:14px;font-weight:700;color:var(--up);background:var(--panel2);text-align:center;border-top:1px solid var(--line)}
+.datepills{display:flex;gap:4px;overflow-x:auto;scrollbar-width:none;margin:14px -16px 0;padding:0 16px}.datepills::-webkit-scrollbar{display:none}
+.datepills button{flex:none;border:0;background:transparent;color:var(--opt);font:inherit;font-weight:700;font-size:15px;padding:6px 12px;border-radius:10px;cursor:pointer}
+.datepills button.on{background:var(--opt);color:#fff}
+.cp{display:grid;grid-template-columns:1fr 1fr;background:var(--panel2);border-radius:999px;padding:3px;margin:14px 0 4px}
+.cp button{border:0;background:transparent;color:var(--ink2);font:inherit;font-weight:600;font-size:15px;padding:9px;border-radius:999px;cursor:pointer}
+.cp button.on{background:var(--panel);color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.2)}
+.tag{display:inline-flex;align-items:center;font-size:11px;font-weight:600;margin-left:6px;padding:1px 7px;border-radius:999px;vertical-align:1px}
+.tag.g{background:var(--up-bg);color:var(--up)}.tag.y{background:var(--warn-bg);color:var(--warn)}
+.sgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px 10px;margin:14px 0}.sgrid .lab{font-size:11px;color:var(--muted);font-weight:500}.sgrid .v{font-weight:700}
+.stepper{display:flex;align-items:center;gap:12px;margin:4px 0 14px}.stepper button{width:42px;height:42px;border-radius:11px;border:1px solid var(--line);background:var(--panel2);color:var(--ink);font:inherit;font-size:20px;font-weight:600;cursor:pointer}
+.stepper .q{flex:1;text-align:center;font-weight:700}.note{font-size:12px;padding:8px 10px;border-radius:10px;background:var(--warn-bg);color:var(--warn);margin-top:8px}
+.spin{display:inline-block;width:14px;height:14px;border:2px solid var(--line);border-top-color:var(--brand);border-radius:50%;animation:sp .8s linear infinite;vertical-align:-2px;margin-right:8px}@keyframes sp{to{transform:rotate(360deg)}}
+#sheet .box{max-height:88vh;overflow-y:auto}
 .grid{display:grid;gap:12px;margin-top:14px}
 .g4{grid-template-columns:repeat(2,minmax(0,1fr))}@media(min-width:760px){.g4{grid-template-columns:repeat(4,minmax(0,1fr))}.g2{grid-template-columns:3fr 2fr}.g2e{grid-template-columns:1fr 1fr}}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--shadow);padding:16px;min-width:0}
@@ -97,15 +127,18 @@ svg .grid line{stroke:var(--line)}svg text{fill:var(--muted);font-size:13px;font
 <div id="appView" style="display:none">
 <header><div class="wrap">
   <div class="top">
-    <div class="logo">1k</div>
-    <div><div class="title">Options Bot</div><div class="sub" id="upd"></div></div>
+    <button class="menu" id="menuBtn" aria-label="Menu"><svg width="22" height="22" viewBox="0 0 24 24" fill="none"><path d="M4 6h16M4 12h16M4 18h16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
+    <div style="min-width:0"><div class="title" id="hTitle">Overview</div><div class="sub" id="upd"></div></div>
     <div class="spacer"></div><span id="mode" class="badge"></span><span id="runBadge" class="badge" style="display:none"></span>
   </div>
-  <nav class="tabs" id="tabs"></nav>
 </div></header>
+<div class="scrim" id="scrim"></div>
+<aside class="drawer" id="drawer" aria-label="Menu"><div class="dhead"><div class="logo">1k</div><div><div class="title">Options Bot</div><div class="sub" id="dSub"></div></div></div>
+  <nav id="nav"></nav><div class="dfoot"><button class="navi" data-lock="1"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>Lock</button></div></aside>
 <main class="wrap" id="main"></main>
 </div>
 <div class="toast" id="toast"></div>
+<div class="modal" id="sheet"><div class="box" id="sheetBox"></div></div>
 <div class="modal" id="modal"><div class="box"><div class="title" id="mTitle"></div><div class="sub" id="mBody" style="margin:6px 0 16px;font-size:13px"></div>
 <div class="btns" style="grid-template-columns:1fr 1fr"><button class="btn" id="mNo">Cancel</button><button class="btn danger fill" id="mYes">Confirm</button></div></div></div>
 
@@ -146,7 +179,14 @@ const SETUPS = {orb:'Opening-range breakout', pullback:'Trend pullback', news:'S
 const setupName = s => (s||'').split('+').map(x => SETUPS[x] || x).join(' + ');
 
 let D = null, TAB = store.get('p1k_tab') || 'overview';
-const TABS = [['overview','Overview'],['trades','Trades'],['setups','Setups'],['claude','Claude'],['tests','Tests'],['controls','Controls']];
+const TABS = [['overview','Overview'],['trade','Trade'],['trades','Trades'],['setups','Setups'],['claude','Claude'],['tests','Tests'],['controls','Controls']];
+const ICONS = {overview:'<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
+  trade:'<path d="M7 4v16M7 4l-3 3M7 4l3 3M17 20V4M17 20l-3-3M17 20l3-3"/>',
+  trades:'<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
+  setups:'<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/>',
+  claude:'<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/>',
+  tests:'<path d="M9 3h6M10 3v6L4 19a1 1 0 0 0 .9 1.5h14.2A1 1 0 0 0 20 19l-6-10V3"/>',
+  controls:'<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>'};
 
 /* ---------- equity chart ---------- */
 function chart(pts){
@@ -293,40 +333,105 @@ function vTests(){
    <div class="card"><h3>Other paper tests and costs</h3>${D.tests.length?`<ul style="margin:0;padding-left:18px">${D.tests.map(x=>`<li style="margin:5px 0">${esc(x)}</li>`).join('')}</ul>`:'<div class="empty">These fill in as trades close</div>'}</div>
    <div class="card"><h3>Recent bot activity</h3><div class="feed">${D.events.map(e=>`<div class="ev"><div class="t">${esc(when(e.ts))}</div><div><b>${esc(e.kind)}</b><div class="m">${esc(e.text)}</div></div></div>`).join('')}</div></div></div>`;
 }
-let PK_SIDE='C';
-function occ(){ const root=($('pkRoot').value||'').trim().toUpperCase(), k=parseFloat($('pkStrike').value), d=$('pkExp').value;
-  if(!/^[A-Z]{1,6}$/.test(root)||!(k>0)||!/^\d{4}-\d{2}-\d{2}$/.test(d)) return null;
-  return root+d.slice(2,4)+d.slice(5,7)+d.slice(8,10)+PK_SIDE+String(Math.round(k*1000)).padStart(8,'0'); }
-function pickLabel(){ const o=occ(), el=$('pkShow'); if(!el) return; if(!o){ el.textContent='Fill in ticker, strike and expiry'; return; }
-  const d=new Date($('pkExp').value+'T12:00');
-  el.textContent=`${o.slice(0,o.length-15)} ${d.toLocaleDateString('en-US',{month:'short',day:'numeric'})} $${parseFloat($('pkStrike').value)} ${PK_SIDE==='C'?'call':'put'}`; }
-async function buyPick(){
-  const o=occ(); if(!o){ toast('Fill in ticker, strike and expiry first'); return; }
-  const q=parseInt($('pkQty').value,10), L=D.limits;
-  if(!await confirmBox('Buy '+$('pkShow').textContent+'?', `The running bot buys it at a limit near the ask with the normal size (up to ${upct(L.size)} of the account${q>0?', at most '+q+' contracts':''}). Then the same sell rules as its own trades: stop -${upct(L.stop)}, half sold at +${upct(L.tp1)}, the rest at +${upct(L.tp2)} or on the trailing stop, and the end-of-day exits. It refuses if a trade is already open, a limit is hit, or the quote looks broken.`)) return;
-  sendCmd('buy '+o+(q>0?' qty '+q:''));
+/* ---------- Trade: live option chain through the running bot ---------- */
+let CH = {sym:null, side:'C', data:null, state:'idle', rid:null, msg:'', at:null}, SH = null;
+const occOf = (sym, exp, side, k) => sym + exp.slice(2,4) + exp.slice(5,7) + exp.slice(8,10) + side + String(Math.round(k*1000)).padStart(8,'0');
+const expLabel = e => { const d=new Date(e+'T12:00'), n=Math.round((d-new Date(new Date().toDateString()))/864e5);
+  return d.toLocaleDateString('en-US',{month:'short',day:'numeric'}) + ' · ' + (n<=0?'today':n+'d'); };
+const kfmt = n => n>=1000 ? (n/1000).toFixed(n>=10000?0:1)+'k' : String(n);
+async function lookup(sym, exp){
+  sym=(sym||'').trim().toUpperCase();
+  if(!/^[A-Z]{1,6}$/.test(sym)){ toast('Type a ticker, e.g. AMD'); return; }
+  const ct=D.control.control_topic; if(!ct){ toast('Phone commands are off (CONTROL_TOPIC is not set)'); return; }
+  const rid=Math.random().toString(36).slice(2,8), t0=Math.floor(Date.now()/1000)-5;
+  CH={...CH, sym, rid, state:'loading', msg:''}; if(!exp || (CH.data && CH.data.sym!==sym)) CH.data=null; if(TAB==='trade') render();
+  try{ const r=await fetch(`https://ntfy.sh/${encodeURIComponent(ct)}`,{method:'POST',body:`chain ${sym}${exp?' '+exp:''} #${rid}`}); if(!r.ok) throw new Error('ntfy '+r.status); }
+  catch(e){ CH.state='error'; CH.msg='Could not send the request: '+e.message; if(TAB==='trade') render(); return; }
+  for(let i=0;i<24;i++){
+    await new Promise(r=>setTimeout(r, i<4?1000:1500)); if(CH.rid!==rid) return;
+    try{
+      const txt=await (await fetch(`https://ntfy.sh/${encodeURIComponent(ct)}-chain/json?poll=1&since=${t0}`)).text();
+      for(const l of txt.split('\n')){
+        let m, b; try{ m=JSON.parse(l); b=JSON.parse(m.message||'{}'); }catch(e){ continue; }
+        if(m.event!=='message' || b.rid!==rid) continue;
+        if(b.error){ CH.state='error'; CH.msg=b.error; }
+        else { CH.data=b; CH.state='ok'; CH.at=new Date().toISOString(); store.set('p1k_sym', sym); }
+        if(TAB==='trade') render(); return;
+      }
+    }catch(e){}
+  }
+  CH.state='none'; if(TAB==='trade') render();
+}
+function chainCard(){
+  const d=CH.data, list=(CH.side==='C'?d.calls:d.puts).slice().map((r,i)=>[r,i]).reverse(), spot=d.spot;
+  let rows='', placed=!spot;
+  list.forEach(([r,i])=>{
+    const [k,bid,ask,delta,iv,oi,ok]=r, mid=bid>0?(bid+ask)/2:ask, be=CH.side==='C'?k+mid:k-mid, to=spot?(be/spot-1):null;
+    if(!placed && k<spot){ rows+=`<div class="spotline">Share price: ${money(spot)}</div>`; placed=true; }
+    const tag=ok===1?'<span class="tag g">Bot pick</span>':ok===2?'<span class="tag y">Less picky</span>':'';
+    rows+=`<button class="orow" data-oi="${i}"><div class="ol"><div class="ostrike">$${k} ${CH.side==='C'?'Call':'Put'}${tag}</div>
+      <div class="ocols"><div><div class="lab">Breakeven</div><div class="v">${ask>0?money(be):'–'}</div></div><div><div class="lab">To breakeven</div><div class="v">${to==null||!(ask>0)?'–':pct(to,2)}</div></div></div></div>
+      <div class="oright"><div class="opx"><span>${ask>0?money(mid):'–'}</span><i>+</i></div><div class="ometa">Δ ${delta??'–'} · OI ${kfmt(oi)}</div></div></button>`;
+  });
+  if(!placed) rows+=`<div class="spotline">Share price: ${money(spot)}</div>`;
+  return `<div class="card"><div class="qhead"><div><div class="qsym">${esc(d.sym)}</div><div class="qpx">${money(spot)}</div>
+      <div class="muted small">Prices from ${esc(new Date(CH.at).toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'}))} · price shown is the bid/ask midpoint</div></div>
+      <button class="btn" id="chainRefresh">Refresh</button></div>
+    <div class="datepills">${d.expiries.map(e=>`<button class="${e===d.expiry?'on':''}" data-exp="${e}">${esc(new Date(e+'T12:00').toLocaleDateString('en-US',{month:'short',day:'numeric'}))}</button>`).join('')}</div>
+    <div class="cp"><button data-cp="C" class="${CH.side==='C'?'on':''}">Call</button><button data-cp="P" class="${CH.side==='P'?'on':''}">Put</button></div>
+    <div class="olist">${rows||'<div class="empty">No contracts near the share price</div>'}</div></div>`;
+}
+function vTrade(){
+  const c=D.control, cmd=c.control_topic?'':' disabled', tok=store.get('p1k_gh');
+  const loose=D.account&&D.account.loose_day&&D.account.loose_day===D.account.day;
+  let body='';
+  if(CH.state==='loading' && !CH.data) body=`<div class="card"><div class="empty"><span class="spin"></span>Asking the bot for live ${esc(CH.sym)} prices…</div></div>`;
+  else if(CH.state==='none') body=`<div class="card"><h3>No answer from the bot</h3><div class="muted small">Live prices come through the running bot. It answers only while a trading run is on: weekdays from about 5:15 AM to 1:30 PM your time.</div>
+    <div class="btns" style="margin-top:12px;grid-template-columns:1fr 1fr"><button class="btn" id="chainRetry">Try again</button><button class="btn pri" data-gh="run-now"${tok?'':' disabled'}>Start trading run</button></div></div>`;
+  else if(CH.state==='error') body=`<div class="card"><h3>Could not load ${esc(CH.sym||'')}</h3><div class="muted small">${esc(CH.msg)}</div><div style="margin-top:12px"><button class="btn" id="chainRetry">Try again</button></div></div>`;
+  if(CH.data) body=(CH.state==='loading'?`<div class="muted small" style="margin:12px 2px 0"><span class="spin"></span>Updating…</div>`:'')+chainCard();
+  return `<div class="grid">
+   <div class="card"><form class="srch" id="chainForm"><input id="chainSym" type="text" placeholder="Search a ticker, e.g. AMD" value="${esc(CH.sym||'')}" autocapitalize="characters" autocomplete="off" spellcheck="false" enterkeyhint="search"><button class="btn pri"${cmd}>Look up</button></form>
+    <div class="hscroll" style="margin-top:10px">${D.limits.watchlist.map(x=>`<button class="chip ${CH.sym===x?'on':''}" data-sym="${x}">${x}</button>`).join('')}</div></div>
+   ${body}
+   <div class="card"><h3>Make a trade more likely <span class="r">today only</span></h3>
+    <div class="muted small" style="margin:-4px 0 12px">Less picky still waits for a real setup and keeps every limit, size, stop and exit. It accepts wider spreads, thinner volume, a wider delta range, SPY moving the other way, and a Claude grade B. It ends at the close.</div>
+    <div class="btns" style="grid-template-columns:1fr 1fr"><button class="btn pri" data-cmd="loose"${cmd}>Less picky today</button><button class="btn" data-cmd="strict"${cmd}>Back to normal</button></div>
+    ${loose?'<div class="section-note up">Less picky was on at the last page refresh.</div>':''}</div></div>`;
+}
+function openSheet(i){
+  const d=CH.data, r=(CH.side==='C'?d.calls:d.puts)[i]; if(!r) return;
+  const [k,bid,ask,delta,iv,oi,ok]=r, L=D.limits, A=D.account||{}, side=CH.side;
+  const exp=new Date(d.expiry+'T12:00'), dte=Math.round((exp-new Date(new Date().toDateString()))/864e5);
+  const mid=bid>0?(bid+ask)/2:ask, be=side==='C'?k+mid:k-mid, spread=mid>0?(ask-bid)/mid:1;
+  const budget=A.equity?Math.min(A.equity*L.size, A.cash??A.equity):null, est=budget&&ask>0?Math.floor(budget/(ask*100)):null;
+  SH={occ:occOf(d.sym,d.expiry,side,k), q:0, est, ask, name:`${d.sym} $${k} ${side==='C'?'Call':'Put'}`, exp:exp.toLocaleDateString('en-US',{month:'short',day:'numeric'})};
+  const notes=[]; let refuse=false;
+  if(dte<=1){ notes.push('It expires by the next trading day, so the bot would refuse it. Pick a later date.'); refuse=true; }
+  if(bid<=0||ask<=0){ notes.push('No two-sided price right now, so the bot would refuse it.'); refuse=true; }
+  else if(spread>0.25){ notes.push(`The spread is ${Math.round(spread*100)}% of the price (limit 25%), so the bot would refuse it.`); refuse=true; }
+  if(est===0){ notes.push(`One contract costs ${money(ask*100,0)}, more than this trade's ${money(budget,0)} budget. Pick a cheaper strike.`); refuse=true; }
+  SH.refuse=refuse;
+  if(!ok && !notes.length) notes.push("Wider or thinner than the bot would pick itself. You can still buy it; getting in and out costs a bit more.");
+  SH.notes=notes; drawSheet(bid,ask,mid,be,delta,iv,oi);
+  $('sheet').style.display='flex';
+}
+function drawSheet(bid,ask,mid,be,delta,iv,oi){
+  if(bid!==undefined) SH.stats={bid,ask,mid,be,delta,iv,oi};
+  const S=SH.stats, L=D.limits, q=SH.q, qty=q||SH.est, cost=qty&&SH.ask?qty*SH.ask*100:null;
+  $('sheetBox').innerHTML=`<div class="title">Buy ${esc(SH.name)}</div><div class="sub">Expires ${esc(SH.exp)}</div>
+   <div class="sgrid"><div><div class="lab">Bid</div><div class="v">${money(S.bid)}</div></div><div><div class="lab">Ask</div><div class="v">${money(S.ask)}</div></div><div><div class="lab">Mid</div><div class="v">${money(S.mid)}</div></div>
+    <div><div class="lab">Breakeven</div><div class="v">${money(S.be)}</div></div><div><div class="lab">Delta</div><div class="v">${S.delta??'–'}</div></div><div><div class="lab">Open interest</div><div class="v">${kfmt(S.oi)}</div></div></div>
+   <div class="lab small muted">Contracts</div>
+   <div class="stepper"><button data-q="-1" aria-label="Fewer">−</button><div class="q">${q?'Up to '+q:'Auto'+(SH.est?' ('+SH.est+')':'')}</div><button data-q="1" aria-label="More">+</button></div>
+   <div class="muted small">The bot buys at a limit near the ask, ${q?'at most '+q+' contract'+(q>1?'s':'')+' and ':''}up to ${upct(L.size)} of the account${cost?' (about '+money(cost,0)+')':''}. Then the same sell rules as its own trades: stop −${upct(L.stop)}, half at +${upct(L.tp1)}, the rest at +${upct(L.tp2)} or on the trailing stop, all out by the end-of-day exits.</div>
+   ${SH.notes.map(n=>`<div class="note">${esc(n)}</div>`).join('')}
+   <div class="btns" style="grid-template-columns:1fr 1fr;margin-top:16px"><button class="btn" id="sheetNo">Cancel</button><button class="btn pri" id="sheetBuy"${SH.refuse?' disabled':''}>Buy</button></div>`;
 }
 function vControls(){
   const tok=store.get('p1k_gh'), c=D.control;
   const cmd=(c.control_topic? '':' disabled');
-  const loose=D.account&&D.account.loose_day&&D.account.loose_day===D.account.day;
-  const nextFri=(()=>{const d=new Date(); d.setDate(d.getDate()+((12-d.getDay())%7||7)); return d.toISOString().slice(0,10);})();
   return `<div class="grid g2e">
-   <div class="card"><h3>Make a trade more likely <span class="r">today only</span></h3>
-    <div class="muted small" style="margin:-4px 0 12px">Less picky still waits for a real setup and keeps every limit, size, stop and exit. It accepts wider option spreads, thinner volume, a wider delta range, SPY moving the other way, and a Claude grade B. It ends at the close.</div>
-    <div class="btns" style="grid-template-columns:1fr 1fr"><button class="btn pri" data-cmd="loose"${cmd}>Less picky today</button><button class="btn" data-cmd="strict"${cmd}>Back to normal</button></div>
-    ${loose?'<div class="section-note up">Less picky was on at the last page refresh.</div>':''}</div>
-   <div class="card"><h3>Trade a specific option <span class="r">your pick</span></h3>
-    <div class="fgrid">
-     <div><label for="pkRoot">Ticker</label><input id="pkRoot" type="text" placeholder="e.g. AMD" autocapitalize="characters" autocomplete="off" spellcheck="false"></div>
-     <div><label>Type</label><div class="seg"><button data-side="C" class="${PK_SIDE==='C'?'on':''}">Call</button><button data-side="P" class="${PK_SIDE==='P'?'on':''}">Put</button></div></div>
-     <div><label for="pkStrike">Strike</label><input id="pkStrike" type="number" inputmode="decimal" step="0.5" placeholder="142"></div>
-     <div><label for="pkExp">Expiry</label><input id="pkExp" type="date" value="${nextFri}"></div>
-     <div><label for="pkQty">Max contracts (optional)</label><input id="pkQty" type="number" inputmode="numeric" min="1" placeholder="auto"></div>
-     <div style="display:flex;align-items:flex-end"><button class="btn pri" id="pkBuy" style="width:100%"${cmd}>Buy it</button></div></div>
-    <div class="pick" id="pkShow">Fill in ticker, strike and expiry</div>
-    <div class="muted small" style="margin-top:8px">Same sell rules as the bot's own trades. Claude does not grade it. It buys only while a trading run is on, from 9:35 AM to 45 min before the close (New York time). Outside a run, press Start trading run below first.</div></div>
-   <div class="card"><h3>While the bot is trading <span class="r">phone commands</span></h3>
    <div class="card"><h3>While the bot is trading <span class="r">phone commands</span></h3>
     <div class="muted small" style="margin:-4px 0 12px">Sent to the running bot, which reads them every 30 seconds during market hours. Replies arrive in the alerts feed and on your phone.</div>
     <div class="btns">
@@ -348,10 +453,10 @@ function vControls(){
    <div class="card"><h3>Links</h3><div class="btns">
      <a class="btn" href="https://github.com/${esc(D.repo)}/actions/workflows/options-agent.yml" target="_blank" rel="noopener">GitHub runs</a>
      <a class="btn" href="https://app.alpaca.markets/paper/dashboard/overview" target="_blank" rel="noopener">Alpaca</a>
-     <button class="btn" id="lockNow">Lock page</button></div>
+     <button class="btn" data-lock="1">Lock page</button></div>
     <div class="section-note">Watchlist: ${esc(D.limits.watchlist.join(', '))}</div></div></div>`;
 }
-const VIEWS={overview:vOverview,trades:vTrades,setups:vSetups,claude:vClaude,tests:vTests,controls:vControls};
+const VIEWS={overview:vOverview,trade:vTrade,trades:vTrades,setups:vSetups,claude:vClaude,tests:vTests,controls:vControls};
 
 /* ---------- live data: ntfy alerts and GitHub runs ---------- */
 async function loadFeed(){
@@ -396,34 +501,47 @@ async function runGh(a){
 
 /* ---------- shell ---------- */
 function render(){
-  $('tabs').innerHTML=TABS.map(([k,n])=>`<button class="tab ${TAB===k?'on':''}" data-tab="${k}">${n}</button>`).join('');
+  if(!VIEWS[TAB]) TAB='overview';
+  $('nav').innerHTML=TABS.map(([k,n])=>`<button class="navi ${TAB===k?'on':''}" data-tab="${k}"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[k]}</svg>${n}</button>`).join('');
+  $('hTitle').textContent=TABS.find(([k])=>k===TAB)[1];
   $('main').innerHTML=VIEWS[TAB]();
   if(TAB==='overview'){ wireChart(D.curve); loadFeed(); }
   if(TAB==='controls') loadRuns();
 }
 document.addEventListener('click', e=>{
-  const t=e.target.closest('[data-tab],[data-tf],[data-bd],[data-cmd],[data-gh],[data-side],#pkBuy,#tokSave,#tokDel,#lockNow'); if(!t) return;
-  if(t.dataset.tab){ TAB=t.dataset.tab; store.set('p1k_tab',TAB); render(); window.scrollTo(0,0); }
+  if(e.target.id==='sheet'){ $('sheet').style.display='none'; return; }
+  if(e.target.id==='scrim'){ document.body.classList.remove('menu-open'); return; }
+  const t=e.target.closest('[data-tab],[data-tf],[data-bd],[data-cmd],[data-gh],[data-lock],[data-sym],[data-exp],[data-cp],[data-oi],[data-q],#menuBtn,#chainRefresh,#chainRetry,#sheetNo,#sheetBuy,#tokSave,#tokDel'); if(!t) return;
+  if(t.id==='menuBtn'){ document.body.classList.toggle('menu-open'); return; }
+  if(t.dataset.tab){ TAB=t.dataset.tab; store.set('p1k_tab',TAB); document.body.classList.remove('menu-open'); render(); window.scrollTo(0,0);
+    if(TAB==='trade' && !CH.data && CH.state==='idle'){ const s=store.get('p1k_sym'); if(s) lookup(s); } }
+  else if(t.dataset.sym) lookup(t.dataset.sym);
+  else if(t.dataset.exp) lookup(CH.data.sym, t.dataset.exp);
+  else if(t.dataset.cp){ CH.side=t.dataset.cp; render(); }
+  else if(t.dataset.oi) openSheet(+t.dataset.oi);
+  else if(t.dataset.q){ const top=SH.est>0?SH.est:20; SH.q=Math.max(0,Math.min(SH.est===0?0:top,(SH.q||0)+(+t.dataset.q))); drawSheet(); }
+  else if(t.id==='sheetNo') $('sheet').style.display='none';
+  else if(t.id==='sheetBuy' && !t.disabled){ $('sheet').style.display='none'; sendCmd('buy '+SH.occ+(SH.q?' qty '+SH.q:'')); }
+  else if(t.id==='chainRefresh') lookup(CH.data.sym, CH.data.expiry);
+  else if(t.id==='chainRetry') lookup(CH.sym);
   else if(t.dataset.tf){ TF=t.dataset.tf; render(); }
   else if(t.dataset.bd){ BD=t.dataset.bd; render(); }
   else if(t.dataset.cmd) sendCmd(t.dataset.cmd);
   else if(t.dataset.gh) runGh(t.dataset.gh);
-  else if(t.dataset.side){ PK_SIDE=t.dataset.side; document.querySelectorAll('[data-side]').forEach(b=>b.classList.toggle('on', b.dataset.side===PK_SIDE)); pickLabel(); }
-  else if(t.id==='pkBuy') buyPick();
   else if(t.id==='tokSave'){ const v=$('tok').value.trim(); if(v){ store.set('p1k_gh',v); toast('GitHub key saved on this phone'); render(); } }
   else if(t.id==='tokDel'){ store.del('p1k_gh'); render(); }
-  else if(t.id==='lockNow'){ try{sessionStorage.removeItem('p1k')}catch(e){} store.del('p1k_pw'); location.reload(); }
+  else if(t.dataset.lock){ try{sessionStorage.removeItem('p1k')}catch(e){} store.del('p1k_pw'); location.reload(); }
 });
 async function unlock(pw){
   $('openBtn').disabled=true; $('openBtn').textContent='Unlocking…';
   try{ D=await decrypt(pw); try{sessionStorage.setItem('p1k',pw)}catch(e){} if($('remember').checked) store.set('p1k_pw',pw);
     $('lockView').style.display='none'; $('appView').style.display='block';
     $('upd').textContent='Updated '+ago(D.updated)+' · '+when(D.updated);
-    $('mode').className='badge '+(D.paper?'':'down'); $('mode').textContent=D.paper?'Paper':'LIVE';
-    render(); loadRuns(); setInterval(()=>{ if(document.visibilityState==='visible'){ if(TAB==='overview') loadFeed(); loadRuns(); } }, 60000);
+    $('mode').className='badge '+(D.paper?'':'down'); $('mode').textContent=D.paper?'Paper':'LIVE'; $('dSub').textContent=D.paper?'Paper account':'LIVE account';
+    render(); loadRuns(); if(TAB==='trade'){ const s0=store.get('p1k_sym'); if(s0) lookup(s0); } setInterval(()=>{ if(document.visibilityState==='visible'){ if(TAB==='overview') loadFeed(); loadRuns(); } }, 60000);
   }catch(e){ if(e.message==='wrong') store.del('p1k_pw'); $('lockErr').textContent=e.message==='wrong'?'Wrong password.':'Could not open: '+e.message; $('openBtn').disabled=false; $('openBtn').textContent='Unlock'; }
 }
-document.addEventListener('input', e=>{ if(e.target.id&&e.target.id.startsWith('pk')) pickLabel(); });
+document.addEventListener('submit', e=>{ if(e.target.id==='chainForm'){ e.preventDefault(); $('chainSym').blur(); lookup($('chainSym').value); } });
 $('lockForm').addEventListener('submit', e=>{ e.preventDefault(); unlock($('pw').value); });
 try{ const s=sessionStorage.getItem('p1k')||store.get('p1k_pw'); if(s) unlock(s); }catch(e){}
 </script></body></html>

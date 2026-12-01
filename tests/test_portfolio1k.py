@@ -163,7 +163,10 @@ def test_full_port_only_when_every_rule_holds():
 
 # ---------- risk limits ----------
 
-def test_entry_blocks():
+def test_entry_blocks(monkeypatch):
+    monkeypatch.setattr(S, "DAILY_LOSS", 0.20); monkeypatch.setattr(S, "WEEKLY_LOSS", 0.30)
+    monkeypatch.setattr(S, "MAX_TRADES_DAY", 2); monkeypatch.setattr(S, "MAX_TRADES_WEEK", 8)
+    monkeypatch.setattr(S, "STREAK_PAUSE_DAYS", 2)          # the limits as they were (now off by default)
     now = at("10:30")
     base = {"day": DAY.isoformat(), "day_start_equity": 1000, "week": R.iso_week(DAY), "week_start_equity": 1000}
     ok = lambda st=base, eq=1000, **kw: R.entry_block(st, kw.get("now", now), eq, 1000, kw.get("pos", False), kw.get("fomc", set()))
@@ -179,7 +182,10 @@ def test_entry_blocks():
     assert "killed" in ok(st={**base, "killed": True})
 
 
-def test_losing_streak_pauses_two_days_then_standard_only():
+def test_losing_streak_pauses_two_days_then_standard_only(monkeypatch):
+    monkeypatch.setattr(S, "DAILY_LOSS", 0.20); monkeypatch.setattr(S, "WEEKLY_LOSS", 0.30)
+    monkeypatch.setattr(S, "MAX_TRADES_DAY", 2); monkeypatch.setattr(S, "MAX_TRADES_WEEK", 8)
+    monkeypatch.setattr(S, "STREAK_PAUSE_DAYS", 2)          # the limits as they were (now off by default)
     st = {}
     for _ in range(3):
         st = R.after_close(st, "loss", DAY)
@@ -1274,7 +1280,10 @@ def test_loose_contract_filters():
     assert R.loose_on({"loose_day": t.isoformat()}, t) and not R.loose_on({"loose_day": "2020-01-01"}, t)
 
 
-def test_manual_block_hours_and_limits():
+def test_manual_block_hours_and_limits(monkeypatch):
+    monkeypatch.setattr(S, "DAILY_LOSS", 0.20); monkeypatch.setattr(S, "WEEKLY_LOSS", 0.30)
+    monkeypatch.setattr(S, "MAX_TRADES_DAY", 2); monkeypatch.setattr(S, "MAX_TRADES_WEEK", 8)
+    monkeypatch.setattr(S, "STREAK_PAUSE_DAYS", 2)          # the limits as they were (now off by default)
     st = {}
     assert R.manual_block(st, at("09:31"), 1000, 1000, False, set())
     assert R.manual_block(st, at("09:40"), 1000, 1000, False, set()) is None        # before the bot's 09:45
@@ -1401,3 +1410,18 @@ def test_answer_chain_publishes_to_the_chain_topic(world, monkeypatch):
     assert body["sym"] == "NVDA" and body["calls"]
     assert r.answer_chain("chain NVDA #old", _t.time() - 300) is None          # stale request: skipped
     assert log["buys"] == []                                                       # looking never trades
+
+
+def test_no_trade_caps_or_loss_pauses_by_default():
+    """2026-12-01, David: unlimited trades, no daily/weekly loss pause, no losing-streak pause. The kill floor and
+    one position at a time still apply."""
+    now = at("10:30")
+    st = {"day": DAY.isoformat(), "day_start_equity": 1000, "week": R.iso_week(DAY), "week_start_equity": 1000,
+          "trades_day": 25, "trades_week": 90}
+    assert R.entry_block(st, now, 600, 1000, False, set()) is None             # down 40% today, 25 trades: still on
+    assert R.entry_block(st, now, 500, 1000, False, set()).startswith("KILL")  # the kill floor stays
+    assert R.entry_block(st, now, 900, 1000, True, set()) == "one position at a time"
+    streak = {}
+    for _ in range(5):
+        streak = R.after_close(streak, "loss", DAY)
+    assert not streak.get("pause_until") and R.entry_block({**st, **streak}, now, 900, 1000, False, set()) is None

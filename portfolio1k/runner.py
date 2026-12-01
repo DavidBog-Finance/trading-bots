@@ -949,8 +949,8 @@ class Runner:
                          f"({last / p['entry'] - 1:+.0%}), stop ${p['stop']:.2f}")
         else:
             lines.append("Open: none")
-        lines.append(f"Trades: {st.get('trades_day', 0)} of {S.MAX_TRADES_DAY} today, "
-                     f"{st.get('trades_week', 0)} of {S.MAX_TRADES_WEEK} this week")
+        lines.append(f"Trades: {st.get('trades_day', 0)}{f' of {S.MAX_TRADES_DAY}' if S.MAX_TRADES_DAY else ''} today, "
+                     f"{st.get('trades_week', 0)}{f' of {S.MAX_TRADES_WEEK}' if S.MAX_TRADES_WEEK else ''} this week")
         flags = [k for k in ("killed", "paused") if st.get(k)]
         if st.get("pause_until", "") > now_et().date().isoformat():
             flags.append(f"no new trades until {st['pause_until']}")

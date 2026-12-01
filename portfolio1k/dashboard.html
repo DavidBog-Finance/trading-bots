@@ -250,9 +250,9 @@ function accountCard(){
   const r=(k,v)=>`<tr><td class="muted">${k}</td><td class="n">${v}</td></tr>`;
   return `<div class="card"><h3>Account and limits ${flags}</h3><table>
    ${r('Cash',money(a.cash))}${r('Deposited',money(a.deposits))}${r('Kill switch at',money(a.kill_floor))}
-   ${r('Trades today',`${a.trades_day} of ${l.per_day}`)}${r('Trades this week',`${a.trades_week} of ${l.per_week}`)}
+   ${r('Trades today',`${a.trades_day}${l.per_day?' of '+l.per_day:' (no cap)'}`)}${r('Trades this week',`${a.trades_week}${l.per_week?' of '+l.per_week:' (no cap)'}`)}
    ${r('Size per trade',`${upct(l.size)} of account, stop -${upct(l.stop)}`)}${r('Take profit',`+${upct(l.tp1)} (half), +${upct(l.tp2)}`)}
-   ${r('Daily / weekly pause',`-${upct(l.daily_loss)} / -${upct(l.weekly_loss)}`)}</table></div>`;
+   ${r('Daily / weekly pause',l.daily_loss||l.weekly_loss?`-${upct(l.daily_loss)} / -${upct(l.weekly_loss)}`:'Off')}</table></div>`;
 }
 function funnelToday(){
   const f=D.funnel[0]; if(!f) return '';

@@ -307,14 +307,14 @@ def entry_block(st: dict, now: datetime, equity: float, deposits: float, has_pos
     if st.get("pause_until") and today < st["pause_until"]:
         return f"paused until {st['pause_until']} ({st.get('pause_why', '')})"
     day_start = st.get("day_start_equity") if st.get("day") == today else None
-    if day_start and equity <= day_start * (1 - S.DAILY_LOSS):
+    if S.DAILY_LOSS and day_start and equity <= day_start * (1 - S.DAILY_LOSS):
         return f"down {S.DAILY_LOSS:.0%}+ today"
-    if st.get("week") == iso_week(now.date()) and st.get("week_start_equity") and \
+    if S.WEEKLY_LOSS and st.get("week") == iso_week(now.date()) and st.get("week_start_equity") and \
             equity <= st["week_start_equity"] * (1 - S.WEEKLY_LOSS):
         return f"down {S.WEEKLY_LOSS:.0%}+ this week"
-    if st.get("day") == today and st.get("trades_day", 0) >= S.MAX_TRADES_DAY:
+    if S.MAX_TRADES_DAY and st.get("day") == today and st.get("trades_day", 0) >= S.MAX_TRADES_DAY:
         return f"{S.MAX_TRADES_DAY} trades today already"
-    if st.get("week") == iso_week(now.date()) and st.get("trades_week", 0) >= S.MAX_TRADES_WEEK:
+    if S.MAX_TRADES_WEEK and st.get("week") == iso_week(now.date()) and st.get("trades_week", 0) >= S.MAX_TRADES_WEEK:
         return f"{S.MAX_TRADES_WEEK} trades this week already"
     return None
 
@@ -336,7 +336,7 @@ def after_close(st: dict, result: str, today: date) -> dict:
     if st.get("standard_only_left", 0) > 0:
         st["standard_only_left"] -= 1
     st["loss_streak"] = st.get("loss_streak", 0) + 1 if result == "loss" else 0
-    if st["loss_streak"] >= S.STREAK_LOSSES:
+    if st["loss_streak"] >= S.STREAK_LOSSES and S.STREAK_PAUSE_DAYS > 0:
         st["pause_until"] = add_trading_days(today, S.STREAK_PAUSE_DAYS + 1).isoformat()
         st["pause_why"] = f"{S.STREAK_LOSSES} losses in a row"
         st["standard_only_left"] = S.STREAK_STANDARD_TRADES

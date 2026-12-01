@@ -77,9 +77,13 @@ HOLD_OVERNIGHT_GAIN, HOLD_OVERNIGHT_DTE = _f("HOLD_GAIN", 0.20), int(_f("HOLD_DT
 
 # Risk limits
 KILL_PCT = _f("KILL_PCT", 0.50)          # kill at 50% of net deposits
-DAILY_LOSS, WEEKLY_LOSS = _f("DAILY_LOSS", 0.20), _f("WEEKLY_LOSS", 0.30)
-MAX_TRADES_DAY, MAX_TRADES_WEEK = int(_f("MAX_TRADES_DAY", 2)), int(_f("MAX_TRADES_WEEK", 8))
-STREAK_LOSSES, STREAK_PAUSE_DAYS, STREAK_STANDARD_TRADES = 3, 2, 3
+# 2026-12-01, David: no trade caps and no loss pauses; keep trading and learn from losses (Claude's nightly
+# notes and every grade read the losses). 0 = off. The kill floor (KILL_PCT) and the per-trade stop still apply.
+# To bring a limit back: P1K_DAILY_LOSS=0.20, P1K_WEEKLY_LOSS=0.30, P1K_MAX_TRADES_DAY=2, P1K_MAX_TRADES_WEEK=8,
+# P1K_STREAK_PAUSE_DAYS=2.
+DAILY_LOSS, WEEKLY_LOSS = _f("DAILY_LOSS", 0), _f("WEEKLY_LOSS", 0)
+MAX_TRADES_DAY, MAX_TRADES_WEEK = int(_f("MAX_TRADES_DAY", 0)), int(_f("MAX_TRADES_WEEK", 0))
+STREAK_LOSSES, STREAK_PAUSE_DAYS, STREAK_STANDARD_TRADES = 3, int(_f("STREAK_PAUSE_DAYS", 0)), 3
 QUOTE_MAX_AGE_SEC = _f("QUOTE_MAX_AGE", 30)
 
 # Strong news = |score| >= 0.6 and materiality >= 0.7 (the plan's "8+ out of 10")

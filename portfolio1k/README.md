@@ -10,10 +10,10 @@ Full plan: the "Portfolio 1k: options-only plan" doc. Paper first: 6+ weeks and 
 | Hard limit (code, not Claude) | Value |
 |---|---|
 | Account floor (kill) | 50% of net deposits |
-| Daily / weekly loss pause | -20% / -30% |
-| Trades | 2 a day, 8 a week, one open at a time |
+| Daily / weekly loss pause | Off since 2026-12-01 (owner's call; was -20% / -30%; `P1K_DAILY_LOSS`, `P1K_WEEKLY_LOSS`) |
+| Trades | No daily or weekly cap since 2026-12-01 (was 2 / 8; `P1K_MAX_TRADES_DAY`, `P1K_MAX_TRADES_WEEK`); one open at a time |
 | Size | 50% of equity (stop -30%) on every trade, A+ included. Full port (100%, stop -25%) is retired; it can come back only if the owner sets `P1K_FULL_PORT=true` or sends `full` |
-| Losing streak | 3 losses: pause 2 trading days, then 3 trades at standard size |
+| Losing streak | No pause since 2026-12-01 (was 2 trading days after 3 losses; `P1K_STREAK_PAUSE_DAYS`). Claude's nightly notes and grades read the losses |
 | Contract | delta 0.40-0.55, open interest 1,000+ (or 100+ with 1,000+ traded today), spread <= 5% of mid (ETFs: $0.03 or 2% of mid, whichever is larger), volume 500+ when known |
 
 Claude (your Pro plan) writes a morning game plan, scores watchlist news, and grades each trade
@@ -189,7 +189,7 @@ starts and pings `/fail` if the run fails, so healthchecks.io can warn you when 
   the same stop, take-profits, trailing stop and end-of-day exits as its own trades. Claude does not grade it and
   the bot's contract filters do not apply; it only refuses a broken quote (spread over 25%, `P1K_MANUAL_MAX_SPREAD_PCT`),
   an option expiring by the next trading day or more than 60 days out, or one contract costing more than the budget.
-  Every account limit still applies (kill floor, one trade at a time, daily/weekly loss and trade caps), and it buys
+  Every account limit still applies (kill floor, one trade at a time, and any loss pause or trade cap that is switched on), and it buys
   from 09:35 until 45 minutes before the close. Any ticker works, also off the watchlist. It shows as setup "Your pick".
 - **Home-screen app:** the published page now has an app icon and manifest. On iPhone: open the page in Safari,
   Share > Add to Home Screen. It then opens full screen from its own icon, like an app; tick "Remember on this

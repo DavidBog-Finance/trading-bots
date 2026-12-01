@@ -1223,10 +1223,25 @@ def test_dashboard_is_encrypted_and_opens_only_with_the_password(tmp_path):
                      claude=json.dumps({"grade": "A"}))
     with store.db() as con:
         con.execute("update trades set closed='2026-11-20T16:00:00+00:00', exit=2.89, pnl=-101, reason='setup failed'")
-    path = dashboard.build(str(tmp_path / "site"), "hunter2", "Account $899.00")
+    path = dashboard.build(str(tmp_path / "site"), "hunter2", {"equity": 899.0, "cash": 899.0})
     html = open(path).read()
     assert "NVDA" not in html and "899" not in html            # nothing readable without the password
     page = json.loads(html.split("const BLOB = ")[1].split(";\n")[0])
     data = json.loads(dashboard.decrypt(page, "hunter2"))
     assert data["kpi"]["trades"] == 1 and data["trades"][0]["contract"] == "NVDA 142P 11/27"
-    assert data["curve"][-1]["eq"] == 899.0 and data["status"] == "Account $899.00"
+    assert data["curve"][-1]["eq"] == 899.0 and data["account"]["equity"] == 899.0
+    assert [g["name"] for g in data["golive"]] == ["Trades", "Profit factor", "Worst drop", "Better than luck"]
+    assert {r["name"] for r in data["shadow"]} == set(R.SHADOW_FILTERS)
+    assert "__BLOB__" not in html and "Unlock" in html
+
+
+def test_dashboard_tables():
+    rows = [{"sym": "NVDA", "setup": "orb+pullback", "dir": "call", "time": "open", "fate": "traded", "m60": 0.01, "close": 0.02},
+            {"sym": "AMD", "setup": "orb", "dir": "put", "time": "open", "fate": "Claude said no", "m60": -0.01, "close": None}]
+    g = R.scoreboard_groups(rows)
+    assert g["All"][0]["n"] == 2 and g["All"][0]["avg_1h"] == 0.0 and g["All"][0]["right_1h"] == 0.5
+    assert {r["name"] for r in g["Setup"]} == {"orb + another", "orb"}
+    ev = [{"ts": "2026-11-30T15:00:00", "kind": "setup", "text": ""}, {"ts": "2026-11-30T15:00:01", "kind": "skip:contract", "text": ""},
+          {"ts": "2026-12-01T15:00:00", "kind": "setup", "text": ""}, {"ts": "2026-12-01T15:00:01", "kind": "BUY", "text": ""}]
+    assert R.funnel_days(ev) == [{"day": "2026-12-01", "setups": 1, "trades": 1, "skips": {}},
+                                 {"day": "2026-11-30", "setups": 1, "trades": 0, "skips": {"contract": 1}}]

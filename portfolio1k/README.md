@@ -163,11 +163,17 @@ starts and pings `/fail` if the run fails, so healthchecks.io can warn you when 
   are flagged as the `later_expiry` filter test.
 - **Option too pricey test (log only):** `pricey_option` flags a trade whose option's implied volatility is
   1.5x+ the stock's real moves (`P1K_PRICEY_IV_RATIO`). Nothing is blocked.
-- **Phone dashboard:** add the GitHub secret `DASHBOARD_PASSWORD` and set Settings > Pages > Source to
-  "GitHub Actions". After each trading run (and the scorecard button) the workflow publishes
-  https://davidbog-finance.github.io/trading-bots/ : account, equity curve, trades, funnel, scoreboard, filter
-  tests and Claude's notes. The repo is public, so the page is encrypted with your password; without it the page
-  is a password box and scrambled data. On your computer: `DASHBOARD_PASSWORD=... python -m portfolio1k dashboard --out site`.
+- **Phone dashboard:** add the GitHub secret `DASHBOARD_PASSWORD` (12+ characters) and set Settings > Pages > Source
+  to "GitHub Actions". After each trading run (and the scorecard button) the workflow publishes
+  https://davidbog-finance.github.io/trading-bots/ . The repo is public, so the page is encrypted with your password;
+  without it the page is a password box and scrambled data. Tabs: Overview (account, equity curve, open trade,
+  live alerts from your ntfy topic, go-live checklist, today's setups-to-trades, limits, Claude's latest notes),
+  Trades, Setups (scoreboard by setup, direction, time, outcome and symbol), Claude (game plan, grade record,
+  notes), Tests (filter tests, paper tests, recent activity) and Controls. Controls has two sets of buttons:
+  phone commands (status, pause, resume, sell open trade, kill) sent to the running bot through CONTROL_TOPIC with
+  your PIN, and GitHub buttons (start a trading run, refresh the page, status, sell, kill) that need a fine-grained
+  GitHub token with only "Actions: read and write" on this repo, pasted once and kept only in your phone's browser.
+  On your computer: `DASHBOARD_PASSWORD=... python -m portfolio1k dashboard --out site`.
 - **Watchlist swap:** MSFT, META and AVGO are out, PLTR, NFLX and HOOD are in. The old three failed the contract
   filters on both sides even after the Nov 30 loosening (median spread 8-17% of the mid, open interest under 60),
   so their setups could never become trades. The scorecard button keeps probing a bench of names, the dropped

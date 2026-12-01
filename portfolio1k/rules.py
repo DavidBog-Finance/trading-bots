@@ -1196,3 +1196,68 @@ def realized_vol(daily_closes, days: int = 20) -> float | None:
 
 def iv_ratio(iv: float | None, rv: float | None) -> float | None:
     return round(iv / rv, 2) if iv and rv and rv > 0 else None
+
+
+# ---------- structured numbers for the phone dashboard (the text reports above, as tables) ----------
+
+def _board_row(name: str, rows: list) -> dict:
+    m60 = [r["m60"] for r in rows if r.get("m60") is not None]
+    cl = [r["close"] for r in rows if r.get("close") is not None]
+    return {"name": name, "n": len(rows), "scored": len(m60),
+            "avg_1h": round(sum(m60) / len(m60), 5) if m60 else None,
+            "right_1h": round(sum(x > 0 for x in m60) / len(m60), 3) if m60 else None,
+            "avg_close": round(sum(cl) / len(cl), 5) if cl else None}
+
+
+def scoreboard_groups(results: list) -> dict:
+    """The setup scoreboard as tables: {dimension: [row, ...]}, each row n / average 1-hour move / share
+    right / average move by the close (moves in the setup's direction, as fractions)."""
+    keys = {"Setup": lambda r: r["setup"].split("+")[0] + (" + another" if "+" in r["setup"] else ""),
+            "Direction": lambda r: r["dir"] + "s",
+            "Time of day": lambda r: r.get("time") or "?",
+            "What happened": lambda r: r.get("fate") or "?",
+            "Symbol": lambda r: r["sym"]}
+    out = {}
+    for dim, key in keys.items():
+        groups: dict = {}
+        for r in results:
+            groups.setdefault(key(r), []).append(r)
+        out[dim] = sorted((_board_row(k, v) for k, v in groups.items()), key=lambda x: -x["n"])
+    out["All"] = [_board_row("All setups", results)] if results else []
+    return out
+
+
+def funnel_days(events: list) -> list:
+    """Per day, newest first: setups seen, trades, and skips by reason."""
+    days: dict = {}
+    for e in events:
+        k, day = e["kind"], (e.get("ts") or "")[:10]
+        if k in ("setup", "BUY") or k.startswith("skip:"):
+            d = days.setdefault(day, {"day": day, "setups": 0, "trades": 0, "skips": {}})
+            if k == "setup":
+                d["setups"] += 1
+            elif k == "BUY":
+                d["trades"] += 1
+            else:
+                d["skips"][k[5:]] = d["skips"].get(k[5:], 0) + 1
+    return [days[k] for k in sorted(days, reverse=True)]
+
+
+def shadow_table(trades: list, cost_per_contract: float = 0.0) -> list:
+    """The filter tests as rows: how many trades each filter would have skipped and how those did."""
+    import json as _json
+    rows = []
+    for t in trades:
+        try:
+            sh = _json.loads(t.get("shadow") or "{}")
+        except (TypeError, ValueError):
+            sh = {}
+        if sh:
+            rows.append((sh, t["pnl"] - cost_per_contract * (t.get("qty") or 0)))
+    out = []
+    for name, desc in SHADOW_FILTERS.items():
+        blocked = [p for sh, p in rows if sh.get(name)]
+        kept = [p for sh, p in rows if name in sh and not sh.get(name)]
+        out.append({"name": name, "rule": desc, "tested": len(blocked) + len(kept), "would_skip": len(blocked),
+                    "skipped_net": round(sum(blocked), 2), "kept_net": round(sum(kept), 2)})
+    return out

@@ -79,12 +79,21 @@ def main():
             print("DASHBOARD_PASSWORD is not set; no dashboard built (the repo is public, so it is never built unlocked)")
             return
         from portfolio1k import dashboard
-        status = None
-        try:
-            status = runner.Runner().status_text()
-        except Exception as e:   # Alpaca unreachable: the page still shows the bot's own memory
-            print("status unavailable:", e)
-        print("dashboard written:", dashboard.build(a.out, S.DASHBOARD_PASSWORD, status))
+        if len(S.DASHBOARD_PASSWORD) < 12:
+            print("warning: DASHBOARD_PASSWORD is short; the page is public, so use 12+ characters")
+        account = None
+        try:   # live numbers from Alpaca; if unreachable the page still shows the bot's own memory
+            r = runner.Runner()
+            acct, st = r.account(), r.st
+            eq, dep = float(acct.equity), r.deposits()
+            account = {"equity": eq, "cash": float(acct.cash), "day_start": st.get("day_start_equity"),
+                       "week_start": st.get("week_start_equity"), "deposits": dep, "kill_floor": dep * S.KILL_PCT,
+                       "trades_day": st.get("trades_day", 0), "trades_week": st.get("trades_week", 0),
+                       "paused": bool(st.get("paused")), "killed": bool(st.get("killed")),
+                       "pause_until": st.get("pause_until"), "pause_why": st.get("pause_why"), "day": st.get("day")}
+        except Exception as e:
+            print("account unavailable:", e)
+        print("dashboard written:", dashboard.build(a.out, S.DASHBOARD_PASSWORD, account))
         return
     if a.cmd == "more-today":
         # exit code 0 = today's session still has time left, so the cloud run should hand off to a new one

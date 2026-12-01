@@ -4,8 +4,8 @@
   python -m portfolio1k run --max-minutes 340   # GitHub Actions: one long run inside a job, then exits
   python -m portfolio1k status | scorecard | once
 
-Every LOOP_SEC (15 s) during market hours it: reads phone commands, manages the open trade
-(stop, take-profits, setup stop, time stop), and if no trade is open looks for a setup.
+Every LOOP_SEC (15 s) during market hours it: reads phone commands, manages every open trade
+(stop, take-profits, setup stop, time stop), and looks for a setup on a stock it is not already trading.
 """
 import json
 import time
@@ -48,11 +48,19 @@ class Runner:
     def save(self):
         store.save_state(self.st)
 
-    def position(self) -> dict | None:
-        return store.get("position")
+    def positions(self) -> list:
+        return store.positions()
 
-    def set_position(self, p: dict | None):
-        store.put("position", p)
+    def position_for(self, symbol: str) -> dict | None:
+        return next((p for p in store.positions() if p["symbol"] == symbol), None)
+
+    def set_position(self, p: dict):
+        """Remember an open trade (new, or updated after a fill or stop change)."""
+        ps = [x for x in store.positions() if x["trade_id"] != p["trade_id"]]
+        store.save_positions(ps + [p])
+
+    def drop_position(self, p: dict):
+        store.save_positions([x for x in store.positions() if x["trade_id"] != p["trade_id"]])
 
     def account(self):
         a = self.client.get_account()
@@ -67,7 +75,7 @@ class Runner:
         v = B.net_deposits(self.client)
         if v > 0:
             store.put("deposits", {"day": date.today().isoformat(), "value": v})
-        elif self.st.get("dep_warn_day") != date.today().isoformat():
+        elif S.KILL_PCT and self.st.get("dep_warn_day") != date.today().isoformat():
             # 0 turns the 50% account floor off, so say so (set NET_DEPOSITS_OVERRIDE on a paper account)
             self.st["dep_warn_day"] = date.today().isoformat()
             self.problem("Deposits read as $0, so the account-floor kill switch is OFF. "
@@ -115,9 +123,12 @@ class Runner:
 
     def _reconcile(self):
         held = self._held_options()
-        local = self.position()
-        action, sym = R.reconcile(local, {s: q for s, (q, _) in held.items()})
+        for action, sym in R.reconcile_many(self.positions(), {s: q for s, (q, _) in held.items()}):
+            self._reconcile_one(action, sym, held)
+
+    def _reconcile_one(self, action: str, sym: str, held: dict):
         if action == "resize":
+            local = self.position_for(sym)
             old = local["qty"]
             local["qty"] = held[sym][0]
             self.set_position(local)
@@ -238,15 +249,16 @@ class Runner:
             B.notify(self.status_text(), "Status", "low", "bar_chart")
         elif cmd == "pause":
             self.st["paused"] = True
-            self.notify("No new trades. An open trade is still managed.\nSend 'resume 1k' to restart.", "Paused",
+            self.notify("No new trades. Open trades are still managed.\nSend 'resume 1k' to restart.", "Paused",
                         tags="pause_button")
         elif cmd == "resume":
             self.st.update(paused=False, killed=False)
             self.notify("Looking for trades again.", "Resumed", tags="arrow_forward")
         elif cmd == "close":
-            if self.position():
-                self.exit(self.position(), R.Exit(self.position()["qty"], "you asked from your phone", "manual"))
-            else:
+            ps = self.positions()
+            for p in ps:
+                self.exit(p, R.Exit(p["qty"], "you asked from your phone", "manual"))
+            if not ps:
                 B.notify("There is no open trade to close.", "Close", "low", "information_source")
         elif cmd == "kill":
             self.kill("kill command from your phone")
@@ -264,8 +276,8 @@ class Runner:
         elif cmd == "buy":
             self.manual_buy(text)
         elif cmd == "help":
-            B.notify("status 1k: account and open trade\nhelp 1k: this list\npause 1k / resume 1k: stop or restart new trades\n"
-                     "close 1k: sell the open trade now\nkill 1k: sell everything and stop\nfull 1k / nofull 1k: full-port on/off\n"
+            B.notify("status 1k: account and open trades\nhelp 1k: this list\npause 1k / resume 1k: stop or restart new trades\n"
+                     "close 1k: sell every open trade now\nkill 1k: sell everything and stop\nfull 1k / nofull 1k: full-port on/off\n"
                      "loose 1k / strict 1k: less picky today / back to normal\n"
                      "buy NVDA 142P 12/5 1k: buy that option now (add 'qty 2' to cap contracts); normal stop and exits"
                      + ("\nCommands that change anything need your PIN at the end, e.g. 'kill 1k 1234'." if S.CONTROL_PIN else ""),
@@ -275,8 +287,7 @@ class Runner:
     def kill(self, why: str):
         self.st["killed"] = True
         self.save()
-        p = self.position()
-        if p:
+        for p in self.positions():
             try:
                 self.exit(p, R.Exit(p["qty"], why, "kill"))
             except Exception as e:
@@ -299,11 +310,20 @@ class Runner:
         self.notify(msg + "\nSend 'resume 1k' to restart.", "KILLED", "high", title="KILLED: trading stopped",
                     tags="rotating_light")
 
-    # ---------- managing the open trade ----------
+    # ---------- managing the open trades ----------
     def manage(self, now: datetime, next_day: date):
-        p = self.position()
-        if not p:
-            return
+        """Manage every open trade. A failure on one trade does not stop the others from being checked."""
+        err = None
+        for p in self.positions():
+            try:
+                self._manage_one(p, now, next_day)
+            except Exception as e:
+                B.log.warning("[1k] managing %s failed: %s", p.get("symbol"), e)
+                err = err or e
+        if err:
+            raise err
+
+    def _manage_one(self, p: dict, now: datetime, next_day: date):
         # 1) Did the stop at Alpaca fill (maybe while this program was down)?
         q, px = trader.stop_filled(self.client, p.get("stop_id"))
         if q:
@@ -462,7 +482,7 @@ class Runner:
                           mae=round(min(p.get("low", p["entry"]), px) / p["entry"] - 1, 4) if p["entry"] else None)
         self.st = R.after_close(self.st, result, now_et().date())
         self.save()
-        self.set_position(None)
+        self.drop_position(p)
         eq = float(self.account().equity) if not C.DRY_RUN else 0
         day0 = self.st.get("day_start_equity")
         title, body, tags = R.sell_alert(p["symbol"], qty, p["entry"], px, pnl, p["cost"], ex.reason,
@@ -511,14 +531,16 @@ class Runner:
                 rec = R.setup_record(sig, self.bars[sig.symbol], now)
                 if rec:
                     board[sig.extra["key"]] = rec
-        why = R.entry_block(st, now, equity, self.deposits(), bool(self.position()), S.FOMC_DAYS,
+        ps = self.positions()
+        why = R.entry_block(st, now, equity, self.deposits(), len(ps), S.FOMC_DAYS,
                             getattr(self, "close_today", None))
+        busy = R.busy_roots(ps)
         try:
             todo = [] if why else [s for s in sigs if s.extra["key"] not in st.get("seen", [])]
             for sig in todo:
                 st.setdefault("seen", []).append(sig.extra["key"])
             self.save()
-            if todo and not C.DRY_RUN and self._held_options():
+            if todo and not C.DRY_RUN and set(self._held_options()) - {p["symbol"] for p in ps}:
                 self._reconcile()   # Alpaca holds an option the memory lost: take it back instead of buying another
                 why = "Alpaca holds an option the memory did not know about"
                 todo = []
@@ -527,6 +549,11 @@ class Runner:
             for i, sig in enumerate(todo):
                 rec = board.get(sig.extra["key"])
                 store.event("setup", f"{sig.symbol} {'+'.join([sig.setup, *sig.extra.get('also', [])])} {sig.direction}")
+                if sig.symbol in busy:
+                    store.event("skip:held", f"{sig.symbol} {sig.setup} {sig.direction}: already in an open {sig.symbol} trade")
+                    if rec:
+                        rec["fate"] = "already in a trade"
+                    continue
                 if not R.spy_agrees(spy, sig.direction) and not R.loose_on(st, now.date()):
                     store.event("skip:spy", f"{sig.symbol} {sig.setup} {sig.direction}: SPY disagrees")
                     if rec:
@@ -613,7 +640,7 @@ class Runner:
                 pick = {**pick, "bid": b2, "ask": a2}
             bad = R.contract_problems(pick, sig.symbol, today, date.fromisoformat(e) if e else None,
                                       getattr(self, "next_day", None), loose=loose)
-            late = R.entry_block(self.st, now_et(), equity, self.deposits(), bool(self.position()), S.FOMC_DAYS,
+            late = R.entry_block(self.st, now_et(), equity, self.deposits(), len(self.positions()), S.FOMC_DAYS,
                                  getattr(self, "close_today", None))
             if bad or late:
                 store.event("skip:contract", f"{pick['symbol']}: after Claude's review: {late or bad}")
@@ -648,11 +675,12 @@ class Runner:
         if ratio is not None:
             context.update(iv=pick.get("iv"), rv20=rv, iv_ratio=ratio)
         setup = "+".join([sig.setup, *sig.extra.get("also", [])])
-        if not self._buy_and_track(pick, sig.symbol, sig.direction, setup, tier, qty, equity, review, sig.level,
-                                   shadow, context):
+        p = self._buy_and_track(pick, sig.symbol, sig.direction, setup, tier, qty, equity, review, sig.level,
+                                shadow, context)
+        if not p:
             self.skip_why = "not filled"
             return False
-        title, body = R.buy_alert(pick["symbol"], self.position()["qty"], self.position()["entry"], self.position()["stop"],
+        title, body = R.buy_alert(pick["symbol"], p["qty"], p["entry"], p["stop"],
                                   R.stop_pct(tier), S.TP1, S.TP2, setup, sig.note, review["grade"],
                                   review.get("win_prob"), review["reason"], tier,
                                   tier_why if tier == "standard" and review["grade"] == "A+" else "")
@@ -660,13 +688,13 @@ class Runner:
         return True
 
     def _buy_and_track(self, pick: dict, root: str, direction: str, setup: str, tier: str, qty: int, equity: float,
-                       review: dict, level, shadow: dict, context: dict) -> bool:
+                       review: dict, level, shadow: dict, context: dict) -> dict | None:
         """Buy, place the resting stop, and remember the trade. Shared by the bot's own setups and your picks,
         so both get exactly the same stop, take-profits, trailing and time exits."""
         filled, px = trader.buy(self.client, pick["symbol"], root, qty, pick["bid"], pick["ask"])
         if not filled:
             store.event("skip:fill", f"{pick['symbol']} not filled within 60 s")
-            return False
+            return None
         stop = round(px * (1 - R.stop_pct(tier)), 2)
         stop_id = trader.place_stop(self.client, pick["symbol"], root, filled, stop)
         cost = px * filled * 100
@@ -679,10 +707,11 @@ class Runner:
                                entry_bid=pick["bid"], entry_ask=pick["ask"], entry_slip=fc["slip"],
                                entry_slip_pct=fc["slip_pct"], entry_spread_pct=fc["spread_pct"],
                                shadow=json.dumps(shadow), context=json.dumps(context))
-        self.set_position({"trade_id": tid, "symbol": pick["symbol"], "root": root, "direction": direction,
-                           "setup": setup, "tier": tier, "qty": filled, "qty_open": filled, "entry": px, "stop": stop,
-                           "stop_id": stop_id, "tp1_done": False, "high": px, "low": px, "level": level,
-                           "expiry": pick["expiry"].isoformat(), "cost": cost, "realized": 0.0, "opened": opened})
+        p = {"trade_id": tid, "symbol": pick["symbol"], "root": root, "direction": direction,
+             "setup": setup, "tier": tier, "qty": filled, "qty_open": filled, "entry": px, "stop": stop,
+             "stop_id": stop_id, "tp1_done": False, "high": px, "low": px, "level": level,
+             "expiry": pick["expiry"].isoformat(), "cost": cost, "realized": 0.0, "opened": opened}
+        self.set_position(p)
         st = self.st
         today = now_et().date()
         st["trades_day"] = st.get("trades_day", 0) + 1
@@ -692,7 +721,7 @@ class Runner:
             st["full_count"] = (st.get("full_count", 0) if st.get("full_week") == wk else 0) + 1
             st["full_week"] = wk
         self.save()
-        return True
+        return p
 
     # ---------- live option chains for the dashboard's Trade screen ----------
     def answer_chain(self, text: str, sent: float) -> dict | None:
@@ -755,7 +784,7 @@ class Runner:
     def manual_buy(self, text: str):
         """Buy the option you named, with the normal size (50%), stop, take-profits, trailing and time exits.
         Claude does not grade it and the bot's contract filters do not apply, but every account limit does
-        (kill floor, one trade at a time, daily/weekly loss and trade caps, hours)."""
+        (hours, and any kill floor, open-trade limit, loss pause or trade cap that is switched on)."""
         now = now_et()
         today = now.date()
 
@@ -770,10 +799,13 @@ class Runner:
         acct = self.account()
         equity, cash = float(acct.equity), float(acct.cash)
         self.roll(now, equity)
-        why = R.manual_block(self.st, now, equity, self.deposits(), bool(self.position()), S.FOMC_DAYS,
+        ps = self.positions()
+        why = R.manual_block(self.st, now, equity, self.deposits(), len(ps), S.FOMC_DAYS,
                              getattr(self, "close_today", None))
-        if not why and not C.DRY_RUN and self._held_options():
-            why = "Alpaca already holds an option for this bot"
+        if not why and any(p["symbol"] == occ for p in ps):
+            why = f"you already hold {R.contract_label(occ)}"
+        if not why and not C.DRY_RUN and set(self._held_options()) - {p["symbol"] for p in ps}:
+            why = "Alpaca holds an option the bot's memory does not know about yet; try again in a minute"
         if why:
             return no(why)
         try:
@@ -792,10 +824,10 @@ class Runner:
             store.put("manual_roots", (roots + [info["root"]])[-20:])
         review = {"take": True, "grade": "manual", "reason": "your pick"}
         pick = {"symbol": occ, "bid": bid, "ask": ask, "expiry": info["expiry"]}
-        if not self._buy_and_track(pick, info["root"], info["direction"], "manual", "standard", qty, equity, review,
-                                   None, {}, {}):
+        p = self._buy_and_track(pick, info["root"], info["direction"], "manual", "standard", qty, equity, review,
+                                None, {}, {})
+        if not p:
             return no("the order did not fill within 60 seconds (nothing was bought)")
-        p = self.position()
         title, body = R.buy_alert(occ, p["qty"], p["entry"], p["stop"], R.stop_pct("standard"), S.TP1, S.TP2,
                                   "manual", "you picked this option", "manual", None, "your pick", "standard", "")
         self.notify(body, "BUY", title=title, tags="green_circle")
@@ -941,13 +973,14 @@ class Runner:
         st = self.st
         lines = [f"Account {fmt_money(eq)}, cash {fmt_money(float(acct.cash))}"
                  + (f", today {R.fmt_signed(eq - st['day_start_equity'])}" if st.get("day_start_equity") else ""),
-                 f"Kill floor {fmt_money(dep * S.KILL_PCT)} ({S.KILL_PCT:.0%} of {fmt_money(dep)} deposited)"]
-        p = self.position()
-        if p:
+                 (f"Kill floor {fmt_money(dep * S.KILL_PCT)} ({S.KILL_PCT:.0%} of {fmt_money(dep)} deposited)"
+                  if S.KILL_PCT else "Kill floor: off (only 'kill 1k' stops it)")]
+        ps = self.positions()
+        for p in ps:
             last = p.get("last_mark", p["entry"])
             lines.append(f"Open: {R.contract_label(p['symbol'])}, {p['qty']} @ ${p['entry']:.2f}, now ${last:.2f} "
                          f"({last / p['entry'] - 1:+.0%}), stop ${p['stop']:.2f}")
-        else:
+        if not ps:
             lines.append("Open: none")
         lines.append(f"Trades: {st.get('trades_day', 0)}{f' of {S.MAX_TRADES_DAY}' if S.MAX_TRADES_DAY else ''} today, "
                      f"{st.get('trades_week', 0)}{f' of {S.MAX_TRADES_WEEK}' if S.MAX_TRADES_WEEK else ''} this week")
@@ -1005,12 +1038,12 @@ class Runner:
         equity = float(acct.equity)
         self.roll(now, equity)
         dep = self.deposits()
-        if dep > 0 and equity <= dep * S.KILL_PCT and not self.st.get("killed"):
+        if S.KILL_PCT and dep > 0 and equity <= dep * S.KILL_PCT and not self.st.get("killed"):
             self.kill(f"Equity {fmt_money(equity)} hit the floor ({S.KILL_PCT:.0%} of {fmt_money(dep)} deposited)")
             return
         if clock.is_open:
-            # Protect the open trade first: nothing slow or fragile (Claude, news, earnings) runs before it
-            syms = sorted(set(S.WATCHLIST) | {"SPY"} | ({self.position()["root"]} if self.position() else set()))
+            # Protect the open trades first: nothing slow or fragile (Claude, news, earnings) runs before them
+            syms = sorted(set(S.WATCHLIST) | {"SPY"} | R.busy_roots(self.positions()))
             try:
                 self.bars = data.intraday_bars(syms, now)
             except Exception as e:

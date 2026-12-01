@@ -88,7 +88,7 @@ def collect(account: dict | None = None) -> dict:
                      "grade": grade, "win_prob": wp, "qty": t.get("qty"), "entry": t.get("entry"), "exit": t.get("exit"),
                      "pnl": t.get("pnl"), "pct": round(t["pnl"] / t["cost"], 4) if t.get("cost") else None,
                      "kind": t.get("kind"), "why": t.get("reason"), "mfe": t.get("mfe"), "mae": t.get("mae")})
-    pos = store.get("position")
+    opens = store.positions()
     ghosts = store.get("ghost_results") or []
     b = R.brier(trades)
     board = store.get("board_results") or []
@@ -110,16 +110,17 @@ def collect(account: dict | None = None) -> dict:
         "account": account,
         "limits": {"size": S.STANDARD_PCT, "stop": S.STANDARD_STOP, "tp1": S.TP1, "tp2": S.TP2, "trail": S.TRAIL,
                    "daily_loss": S.DAILY_LOSS, "weekly_loss": S.WEEKLY_LOSS, "kill": S.KILL_PCT,
-                   "per_day": S.MAX_TRADES_DAY, "per_week": S.MAX_TRADES_WEEK, "watchlist": S.WATCHLIST},
+                   "per_day": S.MAX_TRADES_DAY, "per_week": S.MAX_TRADES_WEEK, "max_open": S.MAX_OPEN,
+                   "watchlist": S.WATCHLIST},
         "kpi": {"trades": card["trades"], "win_rate": card["win_rate"] if trades else None, "net": card["net"],
                 "paper_net": card["paper_net"], "max_dd": card["max_drawdown"],
                 "pf": None if card["profit_factor"] == float("inf") or not trades else round(card["profit_factor"], 2),
                 "avg": ci["mean"] if ci else None},
         "golive": golive,
-        "open": {"contract": R.contract_label(pos["symbol"]), "qty": pos["qty"], "entry": pos["entry"],
-                 "last": pos.get("last_mark"), "stop": pos["stop"], "tp1": round(pos["entry"] * (1 + S.TP1), 2),
-                 "tp2": round(pos["entry"] * (1 + S.TP2), 2), "setup": pos.get("setup"), "opened": pos.get("opened"),
-                 "tp1_done": pos.get("tp1_done")} if pos else None,
+        "opens": [{"contract": R.contract_label(pos["symbol"]), "qty": pos["qty"], "entry": pos["entry"],
+                   "last": pos.get("last_mark"), "stop": pos["stop"], "tp1": round(pos["entry"] * (1 + S.TP1), 2),
+                   "tp2": round(pos["entry"] * (1 + S.TP2), 2), "setup": pos.get("setup"), "opened": pos.get("opened"),
+                   "tp1_done": pos.get("tp1_done")} for pos in opens],
         "curve": curve,
         "trades": rows,
         "funnel": R.funnel_days(store.all_events())[:15],

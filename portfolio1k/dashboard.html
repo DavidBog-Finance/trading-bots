@@ -221,7 +221,11 @@ function kpis(){
    ${card('Profit factor', k.pf==null?'–':k.pf.toFixed(2), `Worst drop ${upct(k.max_dd)}`)}</div>`;
 }
 function openTrade(){
-  const o=D.open; if(!o) return `<div class="card"><h3>Open trade</h3><div class="empty">No open trade${D.account&&D.account.paused?' · new trades paused':''}</div></div>`;
+  const os=D.opens||(D.open?[D.open]:[]);
+  if(!os.length) return `<div class="card"><h3>Open trades</h3><div class="empty">No open trade${D.account&&D.account.paused?' · new trades paused':''}</div></div>`;
+  return os.map(openCard).join('');
+}
+function openCard(o){
   const last=o.last??o.entry, ch=last/o.entry-1, lo=o.stop*0.97, hi=o.tp2*1.03, pos=v=>Math.max(9,Math.min(91,(v-lo)/(hi-lo)*100));
   return `<div class="card"><h3>Open trade <span class="r">${esc(setupName(o.setup))}</span></h3>
    <div class="row" style="justify-content:space-between"><div><div style="font-size:18px;font-weight:700">${esc(o.contract)}</div><div class="muted small">${o.qty} contracts @ ${money(o.entry)} · opened ${esc(when(o.opened))}</div></div>
@@ -249,7 +253,7 @@ function accountCard(){
     a.pause_until&&a.pause_until>new Date().toISOString().slice(0,10)?`<span class="badge warn">No new trades until ${esc(a.pause_until)}</span>`:''].join(' ');
   const r=(k,v)=>`<tr><td class="muted">${k}</td><td class="n">${v}</td></tr>`;
   return `<div class="card"><h3>Account and limits ${flags}</h3><table>
-   ${r('Cash',money(a.cash))}${r('Deposited',money(a.deposits))}${r('Kill switch at',money(a.kill_floor))}
+   ${r('Cash',money(a.cash))}${r('Deposited',money(a.deposits))}${r('Kill switch at',a.kill_floor?money(a.kill_floor):'Off')}${r('Open at once',l.max_open?`up to ${l.max_open}`:'No cap (cash decides)')}
    ${r('Trades today',`${a.trades_day}${l.per_day?' of '+l.per_day:' (no cap)'}`)}${r('Trades this week',`${a.trades_week}${l.per_week?' of '+l.per_week:' (no cap)'}`)}
    ${r('Size per trade',`${upct(l.size)} of account, stop -${upct(l.stop)}`)}${r('Take profit',`+${upct(l.tp1)} (half), +${upct(l.tp2)}`)}
    ${r('Daily / weekly pause',l.daily_loss||l.weekly_loss?`-${upct(l.daily_loss)} / -${upct(l.weekly_loss)}`:'Off')}</table></div>`;

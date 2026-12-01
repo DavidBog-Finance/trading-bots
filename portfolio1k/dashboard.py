@@ -131,7 +131,7 @@ table{width:100%;border-collapse:collapse;font-size:13px}th,td{text-align:left;p
 th{color:var(--muted);font-weight:600}td.n{text-align:right;white-space:nowrap}.scroll{overflow-x:auto}
 input,button{font:inherit;padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
 button{background:var(--accent);color:#fff;border:0}form{display:flex;gap:8px;flex-wrap:wrap}pre{white-space:pre-wrap;margin:0;font:13px/1.4 ui-monospace,monospace}
-svg text{fill:var(--muted);font-size:11px}
+svg text{fill:var(--muted);font-size:22px}
 </style></head><body><main>
 <h1>Options bot</h1><div class="muted">Paper account dashboard. The data on this page is encrypted.</div>
 <div id="lock" class="card"><form id="f"><input id="pw" type="password" autocomplete="current-password" placeholder="Password">
@@ -163,7 +163,7 @@ const pct = x => x == null ? '-' : (x > 0 ? '+' : '') + (x*100).toFixed(0) + '%'
 const cls = x => x > 0 ? 'up' : x < 0 ? 'down' : '';
 function curve(pts){
   if (pts.length < 2) return '<div class="muted">The equity curve appears after the first closed trade.</div>';
-  const W=700,H=180,L=48,R=10,T=10,B=24, ys=pts.map(p=>p.eq), lo=Math.min(...ys), hi=Math.max(...ys), span=(hi-lo)||1;
+  const W=700,H=200,L=96,R=10,T=10,B=24, ys=pts.map(p=>p.eq), lo=Math.min(...ys), hi=Math.max(...ys), span=(hi-lo)||1;
   const x=i=>L+i*(W-L-R)/(pts.length-1), y=v=>T+(hi-v)*(H-T-B)/span;
   const d=pts.map((p,i)=>(i?'L':'M')+x(i).toFixed(1)+' '+y(p.eq).toFixed(1)).join('');
   const up = ys[ys.length-1] >= ys[0];

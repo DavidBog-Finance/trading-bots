@@ -422,7 +422,8 @@ def test_parse_command_pin_and_age():
     assert R.parse_command("Kill 1k 4821", "4821", 5) == ("kill", None)
     assert R.parse_command("kill 4821", "4821", 900)[1].startswith("ignored")
     assert R.parse_command("kill", "", 5) == ("kill", None)                 # no PIN set: works as before
-    assert R.parse_command("buy NVDA", "", 5)[1] == "unknown command"
+    assert R.parse_command("sell NVDA", "", 5)[1] == "unknown command"
+    assert R.parse_command("buy NVDA 142P 12/5 1k", "4821", 5) == ("buy", "missing or wrong PIN")
 
 
 def test_parse_occ_reconcile_and_counts():
@@ -979,11 +980,11 @@ def test_failed_phone_command_is_retried_and_garbage_is_skipped(world, monkeypat
     calls = []
     real = r.handle
 
-    def flaky(cmd):
+    def flaky(cmd, text=""):
         calls.append(cmd)
         if len(calls) == 1:
             raise RuntimeError("Alpaca hiccup")
-        real(cmd)
+        real(cmd, text)
     r.handle = flaky
     r.commands()
     assert store.get("cmd_since") != "c" and not store.state().get("paused")
@@ -1233,6 +1234,9 @@ def test_dashboard_is_encrypted_and_opens_only_with_the_password(tmp_path):
     assert [g["name"] for g in data["golive"]] == ["Trades", "Profit factor", "Worst drop", "Better than luck"]
     assert {r["name"] for r in data["shadow"]} == set(R.SHADOW_FILTERS)
     assert "__BLOB__" not in html and "Unlock" in html
+    site = tmp_path / "site"                                    # home-screen app files ride along
+    assert (site / "icon-180.png").exists() and json.loads((site / "manifest.webmanifest").read_text())["display"] == "standalone"
+    assert 'rel="manifest"' in html and 'apple-touch-icon' in html and 'data-cmd="loose"' in html and 'id="pkBuy"' in html
 
 
 def test_dashboard_tables():
@@ -1245,3 +1249,104 @@ def test_dashboard_tables():
           {"ts": "2026-12-01T15:00:00", "kind": "setup", "text": ""}, {"ts": "2026-12-01T15:00:01", "kind": "BUY", "text": ""}]
     assert R.funnel_days(ev) == [{"day": "2026-12-01", "setups": 1, "trades": 1, "skips": {}},
                                  {"day": "2026-11-30", "setups": 1, "trades": 0, "skips": {"contract": 1}}]
+
+# ---------- "less picky today" and "trade this option" (2026-12-01) ----------
+
+def test_parse_buy_reads_contracts_and_ignores_the_pin():
+    d = date(2026, 12, 1)
+    assert R.parse_buy("buy NVDA 142P 12/5 1k 4821", d, "4821") == ("NVDA261205P00142000", None, None)
+    assert R.parse_buy("buy nvda 142.5 put 12/5 qty 2", d) == ("NVDA261205P00142500", 2, None)
+    assert R.parse_buy("buy SPY261204C00734000 qty 1 1k 9", d) == ("SPY261204C00734000", 1, None)
+    assert R.parse_buy("buy aapl 230 call 2027-01-15", d)[0] == "AAPL270115C00230000"
+    assert R.parse_buy("buy QQQ 520C 1/9", d)[0] == "QQQ270109C00520000"        # January means next year
+    assert R.parse_buy("buy NVDA 142 12/5", d)[2]                                # call or put missing
+    assert R.parse_buy("buy NVDA", d)[2]
+    assert R.parse_buy("buy NVDA 142P 13/45", d)[2].startswith("can't read the date")
+
+
+def test_loose_contract_filters():
+    t = DAY
+    meh = contract(delta=0.33, bid=2.00, ask=2.16, oi=300, volume=150)   # 8% spread, thin, low delta
+    assert R.contract_problems(meh, "NVDA", t, None)
+    assert R.contract_problems(meh, "NVDA", t, None, loose=True) == []
+    assert R.contract_problems(contract(delta=0.25), "NVDA", t, None, loose=True)           # still too far out
+    assert R.contract_problems(contract(bid=2.0, ask=2.4), "NVDA", t, None, loose=True)     # 18% spread: no
+    assert R.loose_on({"loose_day": t.isoformat()}, t) and not R.loose_on({"loose_day": "2020-01-01"}, t)
+
+
+def test_manual_block_hours_and_limits():
+    st = {}
+    assert R.manual_block(st, at("09:31"), 1000, 1000, False, set())
+    assert R.manual_block(st, at("09:40"), 1000, 1000, False, set()) is None        # before the bot's 09:45
+    assert R.manual_block(st, at("15:00"), 1000, 1000, False, set()) is None        # after the bot's 14:30
+    assert R.manual_block(st, at("15:20"), 1000, 1000, False, set())
+    from datetime import time as dtime
+    assert R.manual_block(st, at("12:20"), 1000, 1000, False, set(), dtime(13, 0))   # half day: until 12:15
+    assert R.manual_block(st, at("11:00"), 1000, 1000, True, set()) == "one position at a time"
+    assert R.manual_block(st, at("11:00"), 400, 1000, False, set()).startswith("KILL")
+    assert R.manual_block({"paused": True}, at("11:00"), 1000, 1000, False, set())
+    day = {"day": DAY.isoformat(), "day_start_equity": 1000}
+    assert "today" in R.manual_block(day, at("15:00"), 790, 1000, False, set())    # daily loss still counts late
+
+
+def test_manual_problems():
+    info = {"expiry": date(2026, 11, 27)}
+    assert R.manual_problems(info, 2.0, 2.1, DAY, date(2026, 11, 19), 500) == []
+    assert R.manual_problems(info, 2.0, 2.8, DAY, None, 500)                  # 33% spread
+    assert R.manual_problems(info, 0, 2.1, DAY, None, 500)                    # no bid
+    assert R.manual_problems(info, 6.0, 6.2, DAY, None, 500)                  # $620 > $500 budget
+    assert R.manual_problems({"expiry": date(2026, 11, 19)}, 2.0, 2.1, DAY, date(2026, 11, 19), 500)
+    assert R.manual_problems({"expiry": date(2027, 6, 18)}, 2.0, 2.1, DAY, None, 500)
+
+
+def test_your_pick_buys_with_the_normal_stop_and_exits(world, monkeypatch):
+    fc, clock, feed, log, sent = world
+    monkeypatch.setattr(brain, "review", lambda payload: {"take": False, "grade": "B", "reason": "meh"})
+    r = runner.Runner(fc)
+    r.tick()
+    assert log["buys"] == []                                          # the bot itself passed
+    r.handle("buy", "buy AMD 150C 11/20 qty 1 1k")
+    assert log["buys"] == [("AMD261120C00150000", 1)]
+    p = store.get("position")
+    assert p["setup"] == "manual" and p["root"] == "AMD" and p["stop"] == round(2.04 * 0.7, 2) and p["level"] is None
+    assert "AMD" in store.get("manual_roots") and store.state()["trades_day"] == 1
+    assert any(t.startswith("BUY AMD") for t, _ in sent)
+    assert any("Your pick" in b for _, b in sent)
+    r.handle("buy", "buy AMD 155C 11/20 1k")                         # a second one is refused
+    assert len(log["buys"]) == 1 and any("one position" in b for _, b in sent)
+    # the same take-profit rule as the bot's own trades
+    clock["now"] = at("10:20")
+    feed["bars"]["AMD"] = bars([150] * 9)
+    feed["quote"] = (2.94, 2.98)
+    fc.positions["AMD261120C00150000"] = 1
+    r.tick()
+    assert ("AMD261120C00150000", 1) in log["sells"]
+
+
+def test_your_pick_refused_outside_hours(world):
+    fc, clock, feed, log, sent = world
+    clock["now"] = at("15:30")
+    r = runner.Runner(fc)
+    r.handle("buy", "buy NVDA 190C 11/20 1k")
+    assert log["buys"] == [] and any("not bought" in t.lower() for t, _ in sent)
+
+
+def test_less_picky_day_takes_a_b_and_ignores_spy(world, monkeypatch):
+    fc, clock, feed, log, sent = world
+    monkeypatch.setattr(brain, "review", lambda payload: {"take": False, "grade": "B", "reason": "ok-ish"})
+    feed["bars"]["SPY"] = bars([500, 499.5, 499.4, 499.0, 498.2])     # SPY falling while NVDA breaks out
+    r = runner.Runner(fc)
+    r.handle("loose")
+    assert R.loose_on(store.state(), clock["now"].date())
+    r.tick()
+    assert log["buys"] and store.get("position")["setup"].startswith("orb")
+    assert any("less picky" in b for _, b in sent)
+    r.handle("strict")
+    assert not R.loose_on(store.state(), clock["now"].date())
+
+
+def test_normal_day_skips_the_same_b(world, monkeypatch):
+    fc, clock, feed, log, sent = world
+    monkeypatch.setattr(brain, "review", lambda payload: {"take": False, "grade": "B", "reason": "ok-ish"})
+    runner.Runner(fc).tick()
+    assert log["buys"] == []

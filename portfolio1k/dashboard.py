@@ -17,6 +17,7 @@ import hashlib
 import hmac
 import json
 import os
+import shutil
 from datetime import datetime, timezone
 
 from portfolio1k import rules as R, settings as S, store
@@ -146,4 +147,8 @@ def build(out_dir: str, password: str, account: dict | None = None) -> str:
     with open(path, "w") as f:
         f.write(page.replace("__BLOB__", json.dumps(blob)))
     open(os.path.join(out_dir, ".nojekyll"), "w").close()
+    # Home-screen app: icon and manifest, so "Add to Home Screen" gives a full-screen app with its own icon
+    app = os.path.join(os.path.dirname(os.path.abspath(__file__)), "app")
+    for name in os.listdir(app):
+        shutil.copyfile(os.path.join(app, name), os.path.join(out_dir, name))
     return path

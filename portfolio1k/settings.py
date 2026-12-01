@@ -47,6 +47,18 @@ OI_FLOOR = _f("OI_FLOOR", 100)
 LIQUID_VOLUME = _f("LIQUID_VOLUME", 1000)
 MAX_SPREAD_ETF_PCT = _f("MAX_SPREAD_ETF_PCT", 0.02)
 
+# "Less picky today" (phone command `loose`, dashboard button; ends at the close or with `strict`). Still waits
+# for a real setup and keeps every risk limit, size, stop and exit; only these filters relax:
+#   contracts: delta 0.30-0.65, spread up to 10% of the mid (ETFs 4%), open interest 100+ (or 25+ with 200+ traded
+#   today), volume 100+; SPY moving the other way no longer blocks; a Claude grade B is taken instead of skipped.
+LOOSE_MIN_DELTA, LOOSE_MAX_DELTA = _f("LOOSE_MIN_DELTA", 0.30), _f("LOOSE_MAX_DELTA", 0.65)
+LOOSE_MAX_SPREAD_PCT, LOOSE_MAX_SPREAD_ETF_PCT = _f("LOOSE_MAX_SPREAD_PCT", 0.10), _f("LOOSE_MAX_SPREAD_ETF_PCT", 0.04)
+LOOSE_MIN_OI, LOOSE_OI_FLOOR, LOOSE_LIQUID_VOLUME = _f("LOOSE_MIN_OI", 100), _f("LOOSE_OI_FLOOR", 25), _f("LOOSE_LIQUID_VOLUME", 200)
+LOOSE_MIN_VOLUME = _f("LOOSE_MIN_VOLUME", 100)
+# "Trade this option" (phone command `buy <contract>`, dashboard form): your pick, same size, stop and exits.
+MANUAL_MAX_SPREAD_PCT = _f("MANUAL_MAX_SPREAD_PCT", 0.25)   # refuse only a plainly broken quote
+MANUAL_MAX_DTE = int(_f("MANUAL_MAX_DTE", 60))
+
 # Sizing
 STANDARD_PCT, FULL_PCT = _f("STANDARD_PCT", 0.50), _f("FULL_PCT", 1.00)
 STANDARD_STOP, FULL_STOP = _f("STANDARD_STOP", 0.30), _f("FULL_STOP", 0.25)

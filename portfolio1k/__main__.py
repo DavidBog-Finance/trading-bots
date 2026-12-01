@@ -90,7 +90,8 @@ def main():
                        "week_start": st.get("week_start_equity"), "deposits": dep, "kill_floor": dep * S.KILL_PCT,
                        "trades_day": st.get("trades_day", 0), "trades_week": st.get("trades_week", 0),
                        "paused": bool(st.get("paused")), "killed": bool(st.get("killed")),
-                       "pause_until": st.get("pause_until"), "pause_why": st.get("pause_why"), "day": st.get("day")}
+                       "pause_until": st.get("pause_until"), "pause_why": st.get("pause_why"), "day": st.get("day"),
+                       "loose_day": st.get("loose_day")}
         except Exception as e:
             print("account unavailable:", e)
         print("dashboard written:", dashboard.build(a.out, S.DASHBOARD_PASSWORD, account))

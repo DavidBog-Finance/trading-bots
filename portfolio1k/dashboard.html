@@ -3,7 +3,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="Options bot">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Options Bot">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" type="image/png" href="icon-192.png">
+<link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#0f1115">
 <title>Options Bot</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -54,6 +59,10 @@ td.n,th.n{text-align:right;white-space:nowrap}.scroll{overflow-x:auto;margin:0 -
 .btn.danger{color:var(--down);border-color:color-mix(in srgb,var(--down) 40%,var(--line))}.btn.danger.fill{background:var(--down);color:#fff;border-color:var(--down)}
 .btn[disabled]{opacity:.45;cursor:not-allowed}
 .btns{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}@media(min-width:560px){.btns{grid-template-columns:repeat(3,minmax(0,1fr))}}
+.fgrid{display:grid;grid-template-columns:1fr 1fr;gap:8px}.fgrid label{display:block;font-size:12px;color:var(--muted);margin-bottom:4px}
+.seg{display:grid;grid-template-columns:1fr 1fr;border:1px solid var(--line);border-radius:11px;overflow:hidden}.seg button{border:0;background:var(--panel2);color:var(--ink2);font:inherit;font-weight:600;min-height:44px;cursor:pointer}
+.seg button.on{background:var(--brand);color:var(--brand-ink)}.pick{margin-top:10px;padding:10px 12px;border-radius:11px;background:var(--panel2);font-weight:600}
+input[type=number],input[type=date]{width:100%;font:inherit;padding:11px 12px;border-radius:11px;border:1px solid var(--line);background:var(--panel2);color:var(--ink);min-height:44px;-webkit-appearance:none;appearance:none}
 input[type=password],input[type=text]{width:100%;font:inherit;padding:11px 12px;border-radius:11px;border:1px solid var(--line);background:var(--panel2);color:var(--ink)}
 .feed{display:flex;flex-direction:column}.ev{display:flex;gap:10px;padding:9px 0;border-bottom:1px solid var(--line)}.ev:last-child{border-bottom:0}
 .ev .t{flex:none;width:58px;color:var(--muted);font-size:12px}.ev b{font-weight:600}.ev .m{white-space:pre-line;color:var(--ink2);font-size:13px}
@@ -81,6 +90,7 @@ svg .grid line{stroke:var(--line)}svg text{fill:var(--muted);font-size:13px;font
   <div class="title" style="font-size:20px">Options Bot</div>
   <div class="sub">This page is encrypted. Enter your dashboard password.</div>
   <form id="lockForm"><input id="pw" type="password" autocomplete="current-password" placeholder="Password" autofocus>
+  <label class="small muted" style="display:flex;align-items:center;gap:8px;justify-content:center"><input id="remember" type="checkbox"> Remember on this phone</label>
   <button class="btn pri" id="openBtn">Unlock</button><div id="lockErr" class="small down"></div></form>
 </div></div>
 
@@ -283,10 +293,40 @@ function vTests(){
    <div class="card"><h3>Other paper tests and costs</h3>${D.tests.length?`<ul style="margin:0;padding-left:18px">${D.tests.map(x=>`<li style="margin:5px 0">${esc(x)}</li>`).join('')}</ul>`:'<div class="empty">These fill in as trades close</div>'}</div>
    <div class="card"><h3>Recent bot activity</h3><div class="feed">${D.events.map(e=>`<div class="ev"><div class="t">${esc(when(e.ts))}</div><div><b>${esc(e.kind)}</b><div class="m">${esc(e.text)}</div></div></div>`).join('')}</div></div></div>`;
 }
+let PK_SIDE='C';
+function occ(){ const root=($('pkRoot').value||'').trim().toUpperCase(), k=parseFloat($('pkStrike').value), d=$('pkExp').value;
+  if(!/^[A-Z]{1,6}$/.test(root)||!(k>0)||!/^\d{4}-\d{2}-\d{2}$/.test(d)) return null;
+  return root+d.slice(2,4)+d.slice(5,7)+d.slice(8,10)+PK_SIDE+String(Math.round(k*1000)).padStart(8,'0'); }
+function pickLabel(){ const o=occ(), el=$('pkShow'); if(!el) return; if(!o){ el.textContent='Fill in ticker, strike and expiry'; return; }
+  const d=new Date($('pkExp').value+'T12:00');
+  el.textContent=`${o.slice(0,o.length-15)} ${d.toLocaleDateString('en-US',{month:'short',day:'numeric'})} $${parseFloat($('pkStrike').value)} ${PK_SIDE==='C'?'call':'put'}`; }
+async function buyPick(){
+  const o=occ(); if(!o){ toast('Fill in ticker, strike and expiry first'); return; }
+  const q=parseInt($('pkQty').value,10), L=D.limits;
+  if(!await confirmBox('Buy '+$('pkShow').textContent+'?', `The running bot buys it at a limit near the ask with the normal size (up to ${upct(L.size)} of the account${q>0?', at most '+q+' contracts':''}). Then the same sell rules as its own trades: stop -${upct(L.stop)}, half sold at +${upct(L.tp1)}, the rest at +${upct(L.tp2)} or on the trailing stop, and the end-of-day exits. It refuses if a trade is already open, a limit is hit, or the quote looks broken.`)) return;
+  sendCmd('buy '+o+(q>0?' qty '+q:''));
+}
 function vControls(){
   const tok=store.get('p1k_gh'), c=D.control;
   const cmd=(c.control_topic? '':' disabled');
+  const loose=D.account&&D.account.loose_day&&D.account.loose_day===D.account.day;
+  const nextFri=(()=>{const d=new Date(); d.setDate(d.getDate()+((12-d.getDay())%7||7)); return d.toISOString().slice(0,10);})();
   return `<div class="grid g2e">
+   <div class="card"><h3>Make a trade more likely <span class="r">today only</span></h3>
+    <div class="muted small" style="margin:-4px 0 12px">Less picky still waits for a real setup and keeps every limit, size, stop and exit. It accepts wider option spreads, thinner volume, a wider delta range, SPY moving the other way, and a Claude grade B. It ends at the close.</div>
+    <div class="btns" style="grid-template-columns:1fr 1fr"><button class="btn pri" data-cmd="loose"${cmd}>Less picky today</button><button class="btn" data-cmd="strict"${cmd}>Back to normal</button></div>
+    ${loose?'<div class="section-note up">Less picky was on at the last page refresh.</div>':''}</div>
+   <div class="card"><h3>Trade a specific option <span class="r">your pick</span></h3>
+    <div class="fgrid">
+     <div><label for="pkRoot">Ticker</label><input id="pkRoot" type="text" placeholder="e.g. AMD" autocapitalize="characters" autocomplete="off" spellcheck="false"></div>
+     <div><label>Type</label><div class="seg"><button data-side="C" class="${PK_SIDE==='C'?'on':''}">Call</button><button data-side="P" class="${PK_SIDE==='P'?'on':''}">Put</button></div></div>
+     <div><label for="pkStrike">Strike</label><input id="pkStrike" type="number" inputmode="decimal" step="0.5" placeholder="142"></div>
+     <div><label for="pkExp">Expiry</label><input id="pkExp" type="date" value="${nextFri}"></div>
+     <div><label for="pkQty">Max contracts (optional)</label><input id="pkQty" type="number" inputmode="numeric" min="1" placeholder="auto"></div>
+     <div style="display:flex;align-items:flex-end"><button class="btn pri" id="pkBuy" style="width:100%"${cmd}>Buy it</button></div></div>
+    <div class="pick" id="pkShow">Fill in ticker, strike and expiry</div>
+    <div class="muted small" style="margin-top:8px">Same sell rules as the bot's own trades. Claude does not grade it. It buys only while a trading run is on, from 9:35 AM to 45 min before the close (New York time). Outside a run, press Start trading run below first.</div></div>
+   <div class="card"><h3>While the bot is trading <span class="r">phone commands</span></h3>
    <div class="card"><h3>While the bot is trading <span class="r">phone commands</span></h3>
     <div class="muted small" style="margin:-4px 0 12px">Sent to the running bot, which reads them every 30 seconds during market hours. Replies arrive in the alerts feed and on your phone.</div>
     <div class="btns">
@@ -343,7 +383,7 @@ async function sendCmd(c){
   const ct=D.control.control_topic; if(!ct) return;
   if((c==='kill'||c==='close') && !await confirmBox(c==='kill'?'Kill the bot?':'Sell the open trade?', c==='kill'?'Sells everything at market and stops all new trades until you send Resume.':'Sells the open trade at market now.')) return;
   try{ const r=await fetch(`https://ntfy.sh/${encodeURIComponent(ct)}`,{method:'POST',body:`${c} 1k${D.control.pin?' '+D.control.pin:''}`});
-       if(!r.ok) throw new Error(r.status); toast(`Sent "${c}". The running bot acts within 30 seconds.`); setTimeout(loadFeed, 40000); }
+       if(!r.ok) throw new Error(r.status); toast(`Sent "${c.split(' ')[0]}". The running bot acts within 30 seconds and answers with a phone alert.`); setTimeout(loadFeed, 40000); }
   catch(e){ toast('Could not send: '+e.message); }
 }
 async function runGh(a){
@@ -362,25 +402,28 @@ function render(){
   if(TAB==='controls') loadRuns();
 }
 document.addEventListener('click', e=>{
-  const t=e.target.closest('[data-tab],[data-tf],[data-bd],[data-cmd],[data-gh],#tokSave,#tokDel,#lockNow'); if(!t) return;
+  const t=e.target.closest('[data-tab],[data-tf],[data-bd],[data-cmd],[data-gh],[data-side],#pkBuy,#tokSave,#tokDel,#lockNow'); if(!t) return;
   if(t.dataset.tab){ TAB=t.dataset.tab; store.set('p1k_tab',TAB); render(); window.scrollTo(0,0); }
   else if(t.dataset.tf){ TF=t.dataset.tf; render(); }
   else if(t.dataset.bd){ BD=t.dataset.bd; render(); }
   else if(t.dataset.cmd) sendCmd(t.dataset.cmd);
   else if(t.dataset.gh) runGh(t.dataset.gh);
+  else if(t.dataset.side){ PK_SIDE=t.dataset.side; document.querySelectorAll('[data-side]').forEach(b=>b.classList.toggle('on', b.dataset.side===PK_SIDE)); pickLabel(); }
+  else if(t.id==='pkBuy') buyPick();
   else if(t.id==='tokSave'){ const v=$('tok').value.trim(); if(v){ store.set('p1k_gh',v); toast('GitHub key saved on this phone'); render(); } }
   else if(t.id==='tokDel'){ store.del('p1k_gh'); render(); }
-  else if(t.id==='lockNow'){ try{sessionStorage.removeItem('p1k')}catch(e){} location.reload(); }
+  else if(t.id==='lockNow'){ try{sessionStorage.removeItem('p1k')}catch(e){} store.del('p1k_pw'); location.reload(); }
 });
 async function unlock(pw){
   $('openBtn').disabled=true; $('openBtn').textContent='Unlocking…';
-  try{ D=await decrypt(pw); try{sessionStorage.setItem('p1k',pw)}catch(e){}
+  try{ D=await decrypt(pw); try{sessionStorage.setItem('p1k',pw)}catch(e){} if($('remember').checked) store.set('p1k_pw',pw);
     $('lockView').style.display='none'; $('appView').style.display='block';
     $('upd').textContent='Updated '+ago(D.updated)+' · '+when(D.updated);
     $('mode').className='badge '+(D.paper?'':'down'); $('mode').textContent=D.paper?'Paper':'LIVE';
     render(); loadRuns(); setInterval(()=>{ if(document.visibilityState==='visible'){ if(TAB==='overview') loadFeed(); loadRuns(); } }, 60000);
-  }catch(e){ $('lockErr').textContent=e.message==='wrong'?'Wrong password.':'Could not open: '+e.message; $('openBtn').disabled=false; $('openBtn').textContent='Unlock'; }
+  }catch(e){ if(e.message==='wrong') store.del('p1k_pw'); $('lockErr').textContent=e.message==='wrong'?'Wrong password.':'Could not open: '+e.message; $('openBtn').disabled=false; $('openBtn').textContent='Unlock'; }
 }
+document.addEventListener('input', e=>{ if(e.target.id&&e.target.id.startsWith('pk')) pickLabel(); });
 $('lockForm').addEventListener('submit', e=>{ e.preventDefault(); unlock($('pw').value); });
-try{ const s=sessionStorage.getItem('p1k'); if(s) unlock(s); }catch(e){}
+try{ const s=sessionStorage.getItem('p1k')||store.get('p1k_pw'); if(s) unlock(s); }catch(e){}
 </script></body></html>

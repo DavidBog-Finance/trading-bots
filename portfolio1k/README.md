@@ -178,3 +178,19 @@ starts and pings `/fail` if the run fails, so healthchecks.io can warn you when 
   filters on both sides even after the Nov 30 loosening (median spread 8-17% of the mid, open interest under 60),
   so their setups could never become trades. The scorecard button keeps probing a bench of names, the dropped
   three included (`P1K_PROBE_SYMBOLS`), so the watchlist can follow how option chains actually pass the filters.
+- **"Less picky today" (phone `loose 1k <PIN>`, dashboard button; `strict 1k <PIN>` goes back):** for the rest of
+  that day the bot still waits for a real setup and keeps every limit, size, stop and exit, but accepts option
+  delta 0.30-0.65, spreads up to 10% of the mid (ETFs 4%), open interest 100+ (or 25+ with 200+ traded today),
+  volume 100+, SPY moving the other way, and a Claude grade B (`P1K_LOOSE_*`). It never forces a trade. Trades it
+  takes only because of it are flagged as the `loose_mode` filter test, so you can see if they pay.
+- **"Trade a specific option" (phone `buy NVDA 142P 12/5 1k <PIN>`, add `qty 2` to cap contracts; dashboard form):**
+  the running bot buys your pick at a limit near the ask with the normal 50% size and then manages it with exactly
+  the same stop, take-profits, trailing stop and end-of-day exits as its own trades. Claude does not grade it and
+  the bot's contract filters do not apply; it only refuses a broken quote (spread over 25%, `P1K_MANUAL_MAX_SPREAD_PCT`),
+  an option expiring by the next trading day or more than 60 days out, or one contract costing more than the budget.
+  Every account limit still applies (kill floor, one trade at a time, daily/weekly loss and trade caps), and it buys
+  from 09:35 until 45 minutes before the close. Any ticker works, also off the watchlist. It shows as setup "Your pick".
+- **Home-screen app:** the published page now has an app icon and manifest. On iPhone: open the page in Safari,
+  Share > Add to Home Screen. It then opens full screen from its own icon, like an app; tick "Remember on this
+  phone" once so it opens without the password. (A home-screen app keeps its own storage, so paste the GitHub key
+  once more inside it.)

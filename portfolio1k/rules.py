@@ -170,11 +170,12 @@ def round_tick(root: str, price: float, up: bool = False) -> float:
 
 
 def contract_problems(c: dict, underlying: str, today: date, earnings: date | None,
-                      next_trading_day: date | None = None, strict: bool = False) -> list:
+                      next_trading_day: date | None = None, strict: bool = False, loose: bool = False) -> list:
     """Why a contract fails 'What to trade' (empty list = passes). c has: expiry, delta, bid, ask, oi, volume.
     `next_trading_day`: a contract expiring by then would be force-sold at 15:30 today, so it is skipped
     (before a holiday, 2 calendar days can be just 1 trading day).
-    strict=True: the tighter rules used until 2026-11-30 (OI 1000+ always, ETF spread $0.03 flat)."""
+    strict=True: the tighter rules used until 2026-11-30 (OI 1000+ always, ETF spread $0.03 flat).
+    loose=True: "less picky today" (settings LOOSE_*)."""
     bad = []
     dte = (c["expiry"] - today).days
     if not S.MIN_DTE <= dte <= max_dte(underlying):
@@ -182,23 +183,27 @@ def contract_problems(c: dict, underlying: str, today: date, earnings: date | No
     elif next_trading_day and c["expiry"] <= next_trading_day:
         bad.append("expires next trading day")
     d = abs(c.get("delta") or 0)
-    if not S.MIN_DELTA <= d <= S.MAX_DELTA:
+    lo_d, hi_d = (S.LOOSE_MIN_DELTA, S.LOOSE_MAX_DELTA) if loose else (S.MIN_DELTA, S.MAX_DELTA)
+    if not lo_d <= d <= hi_d:
         bad.append(f"delta {d:.2f}")
     bid, ask = c.get("bid") or 0, c.get("ask") or 0
     if bid <= 0 or ask <= 0 or ask < bid:
         bad.append("no two-sided quote")
     else:
         mid, spread = (bid + ask) / 2, ask - bid
-        etf_max = S.MAX_SPREAD_ETF if strict else max(S.MAX_SPREAD_ETF, S.MAX_SPREAD_ETF_PCT * mid)
+        etf_pct = S.LOOSE_MAX_SPREAD_ETF_PCT if loose else S.MAX_SPREAD_ETF_PCT
+        etf_max = S.MAX_SPREAD_ETF if strict else max(S.MAX_SPREAD_ETF, etf_pct * mid)
         if underlying in S.ETFS and spread > etf_max + 1e-9:
             bad.append(f"spread ${spread:.2f}")
-        elif spread > S.MAX_SPREAD_PCT * mid + 1e-9:
+        elif spread > (S.LOOSE_MAX_SPREAD_PCT if loose else S.MAX_SPREAD_PCT) * mid + 1e-9:
             bad.append(f"spread {spread / mid:.0%} of mid")
     oi, vol = c.get("oi") or 0, c.get("volume")
-    busy = not strict and oi >= S.OI_FLOOR and vol is not None and vol >= S.LIQUID_VOLUME
-    if oi < S.MIN_OI and not busy:
+    min_oi, floor, liquid, min_vol = ((S.LOOSE_MIN_OI, S.LOOSE_OI_FLOOR, S.LOOSE_LIQUID_VOLUME, S.LOOSE_MIN_VOLUME) if loose
+                                      else (S.MIN_OI, S.OI_FLOOR, S.LIQUID_VOLUME, S.MIN_VOLUME))
+    busy = not strict and oi >= floor and vol is not None and vol >= liquid
+    if oi < min_oi and not busy:
         bad.append(f"open interest {oi:.0f}")
-    if c.get("volume") is not None and c["volume"] < S.MIN_VOLUME:
+    if c.get("volume") is not None and c["volume"] < min_vol:
         bad.append(f"volume {c['volume']:.0f}")
     if earnings and today <= earnings <= c["expiry"]:
         bad.append(f"earnings {earnings} before expiry")
@@ -211,11 +216,11 @@ def max_dte(underlying: str) -> int:
 
 
 def pick_contract(cands: list, underlying: str, today: date, earnings: date | None, budget: float,
-                  next_trading_day: date | None = None):
+                  next_trading_day: date | None = None, loose: bool = False):
     """Best passing contract that fits at least 1 whole contract in `budget`, or (None, reasons)."""
     ok, reasons = [], {}
     for c in cands:
-        bad = contract_problems(c, underlying, today, earnings, next_trading_day)
+        bad = contract_problems(c, underlying, today, earnings, next_trading_day, loose=loose)
         if not bad and contracts_for(budget, c["ask"]) < 1:
             bad = [f"1 contract costs ${c['ask'] * 100:.0f}, budget ${budget:.0f}"]
         if bad:
@@ -283,9 +288,9 @@ def iso_week(d: date) -> str:
 
 
 def entry_block(st: dict, now: datetime, equity: float, deposits: float, has_position: bool,
-                fomc_days: set, close: time | None = None) -> str | None:
+                fomc_days: set, close: time | None = None, start: str | None = None, end: str | None = None) -> str | None:
     """Why no new trade may open right now (None = allowed). `now` is New York time,
-    `close` today's market close (earlier on half days)."""
+    `close` today's market close (earlier on half days). start/end override the entry hours."""
     today = now.date().isoformat()
     if st.get("killed"):
         return "killed (send 'resume 1k' to restart)"
@@ -295,8 +300,8 @@ def entry_block(st: dict, now: datetime, equity: float, deposits: float, has_pos
         return "paused from phone"
     if has_position:
         return "one position at a time"
-    if not (hm(S.NEWS_START) <= now.time() and close_adjusted(now, close).time() < hm(S.ENTRY_END)):
-        return "outside entry hours"
+    if not (hm(start or S.NEWS_START) <= now.time() and close_adjusted(now, close).time() < hm(end or S.ENTRY_END)):
+        return "outside entry hours" if not start else f"outside hours for your own picks ({start} to 45 min before the close)"
     if today in fomc_days and between(now, "13:30", "14:30"):
         return "Fed decision window"
     if st.get("pause_until") and today < st["pause_until"]:
@@ -533,7 +538,7 @@ def grade_card(trades: list, cost_per_contract: float = 0.0) -> dict:
 # ---------- phone commands ----------
 
 SAFE_COMMANDS = {"status", "help"}
-COMMANDS = {"status", "help", "pause", "resume", "close", "kill", "full", "nofull"}
+COMMANDS = {"status", "help", "pause", "resume", "close", "kill", "full", "nofull", "loose", "strict", "buy"}
 
 
 def parse_command(text: str, pin: str, age_sec: float, max_age_sec: float = 600) -> tuple:
@@ -554,6 +559,94 @@ def parse_command(text: str, pin: str, age_sec: float, max_age_sec: float = 600)
     return cmd, None
 
 
+def loose_on(st: dict, today: date) -> bool:
+    """'Less picky' lasts for the day it was switched on."""
+    return st.get("loose_day") == today.isoformat()
+
+
+def parse_buy(text: str, today: date, pin: str = "") -> tuple:
+    """'buy NVDA261205P00142000 [qty 2] 1k 4821' or 'buy NVDA 142P 12/5 1k 4821' / 'buy nvda 142.5 put 12/5' ->
+    (OCC symbol, contract cap or None, problem or None). Everything after '1k' (the PIN) is ignored."""
+    words = (text or "").replace(",", " ").split()
+    low = [w.lower() for w in words]
+    if "1k" in low:
+        words = words[:low.index("1k")]
+    words = [w for w in words if w.lower() != "buy" and not (pin and w.lower() == pin.lower())]
+    cap = None
+    for i, w in enumerate(words):
+        if w.lower() in ("qty", "x") and i + 1 < len(words) and words[i + 1].isdigit():
+            cap = int(words[i + 1])
+            words = words[:i] + words[i + 2:]
+            break
+    for w in words:
+        if parse_occ(w.upper()):
+            return w.upper(), cap, None
+    if len(words) < 3:
+        return None, cap, "say which option, e.g. 'buy NVDA 142P 12/5'"
+    root = words[0].upper()
+    if not root.isalpha():
+        return None, cap, f"'{words[0]}' is not a ticker"
+    strike = side = exp = None
+    for w in words[1:]:
+        lw = w.lower()
+        if lw in ("call", "calls", "c"):
+            side = "C"
+        elif lw in ("put", "puts", "p"):
+            side = "P"
+        elif "/" in lw or "-" in lw:
+            parts = lw.replace("-", "/").split("/")
+            try:
+                if len(parts[0]) == 4:          # 2026-12-05
+                    exp = date(int(parts[0]), int(parts[1]), int(parts[2]))
+                else:                           # 12/5 or 12/5/26
+                    m, d = int(parts[0]), int(parts[1])
+                    y = (2000 + int(parts[2]) % 100) if len(parts) > 2 else today.year
+                    exp = date(y, m, d)
+                    if len(parts) == 2 and exp < today:
+                        exp = date(y + 1, m, d)
+            except (ValueError, IndexError):
+                return None, cap, f"can't read the date '{w}'"
+        else:
+            num = lw[:-1] if lw[-1:] in ("c", "p") else lw
+            if lw[-1:] in ("c", "p"):
+                side = lw[-1].upper()
+            try:
+                strike = float(num)
+            except ValueError:
+                return None, cap, f"can't read '{w}'"
+    if strike is None or side is None or exp is None:
+        return None, cap, "need ticker, strike, call or put, and expiry, e.g. 'buy NVDA 142P 12/5'"
+    return f"{root}{exp:%y%m%d}{side}{round(strike * 1000):08d}", cap, None
+
+
+def manual_problems(info: dict, bid: float, ask: float, today: date, next_trading_day: date | None,
+                    budget: float) -> list:
+    """Why your own pick can't be bought (empty = OK). Only sanity checks: the bot's own contract filters do
+    NOT apply to a contract you chose, but the size, stop and exit rules do."""
+    bad = []
+    dte = (info["expiry"] - today).days
+    if dte < 0:
+        bad.append("that option has expired")
+    elif next_trading_day and info["expiry"] <= next_trading_day:
+        bad.append("it expires by the next trading day, so the expiry rule would sell it today")
+    elif dte > S.MANUAL_MAX_DTE:
+        bad.append(f"it is {dte} days out (limit {S.MANUAL_MAX_DTE})")
+    if bid <= 0 or ask <= 0 or ask < bid:
+        bad.append("no two-sided quote right now")
+    elif (ask - bid) > S.MANUAL_MAX_SPREAD_PCT * (ask + bid) / 2:
+        bad.append(f"the spread is {(ask - bid) / ((ask + bid) / 2):.0%} of the price (limit {S.MANUAL_MAX_SPREAD_PCT:.0%})")
+    elif contracts_for(budget, ask) < 1:
+        bad.append(f"one contract costs ${ask * 100:,.0f}, more than this trade's ${budget:,.0f} budget")
+    return bad
+
+
+def manual_block(st: dict, now: datetime, equity: float, deposits: float, has_position: bool,
+                 fomc_days: set, close: time | None = None) -> str | None:
+    """The same limits as the bot's own entries, but your pick may be bought from 09:35 until 45 minutes
+    before the close (15:15, or 12:15 on a half day); the bot's own setups stop at 14:30."""
+    return entry_block(st, now, equity, deposits, has_position, fomc_days, close, start="09:35", end="15:15")
+
+
 # ---------- rebuilding memory from Alpaca ----------
 
 def parse_occ(symbol: str) -> dict | None:
@@ -572,7 +665,7 @@ def parse_occ(symbol: str) -> dict | None:
 # ---------- phone alerts: one clean format everywhere (pure, so tests pin the exact text) ----------
 
 SETUP_NAMES = {"orb": "Opening-range breakout", "pullback": "VWAP pullback", "news": "News",
-               "recovered": "Recovered from Alpaca"}
+               "recovered": "Recovered from Alpaca", "manual": "Your pick"}
 
 
 def fmt_money(x: float) -> str:
@@ -628,12 +721,13 @@ def buy_alert(symbol: str, qty: int, price: float, stop: float, stop_pct: float,
               setup: str, note: str, grade: str, win_prob, reason: str, size: str, size_why: str = "") -> tuple:
     """(title, body) for a filled buy. Titles stay plain ASCII (HTTP headers)."""
     lbl = contract_label(symbol)
-    claude = f"Claude: {grade}" + (f", {float(win_prob):.0%} win chance" if win_prob is not None else "")
+    claude = ("Your pick (Claude did not grade it)" if grade == "manual" else
+              f"Claude: {grade}" + (f", {float(win_prob):.0%} win chance" if win_prob is not None else ""))
     lines = [f"{qty} @ ${price:.2f} = {fmt_money(price * qty * 100)} ({size} size)",
              f"Stop ${stop:.2f} (-{stop_pct:.0%}), resting at Alpaca",
              f"Targets ${price * (1 + tp1):.2f} (+{tp1:.0%}) / ${price * (1 + tp2):.2f} (+{tp2:.0%})",
              f"Setup: {setup_name(setup)}. {_cap(_short(note, 110))}",
-             f"{claude}. {_short(reason)}"]
+             f"{claude}. {_short(reason)}" if grade != "manual" else claude]
     if size_why:
         lines.append(f"Standard size: {_short(size_why, 100)}")
     return f"BUY {lbl}", "\n".join(lines)
@@ -733,6 +827,7 @@ SHADOW_FILTERS = {
     "old_contract_rules": "the stricter contract rules used until Nov 30 (open interest 1000+, ETF spread $0.03)",
     "later_expiry": "this week's options only: no single-stock contract 8-14 days out (added Dec 1)",
     "pricey_option": "skip when the option's implied volatility is 1.5x+ the stock's last 20 days of real moves",
+    "loose_mode": "trades only the normal rules allow (no 'less picky' trades)",
 }
 
 

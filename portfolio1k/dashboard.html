@@ -1,0 +1,429 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Options Bot">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" type="image/png" href="icon-192.png">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#0f1115">
+<title>Options Bot</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#f4f5f7;--panel:#ffffff;--panel2:#f8f9fb;--ink:#14161a;--ink2:#4a505b;--muted:#7a808c;--line:#e6e8ec;
+  --brand:#3b5bdb;--brand-ink:#fff;--up:#0f9d58;--up-bg:#e7f6ee;--down:#d93025;--down-bg:#fdecea;--warn:#b26a00;--warn-bg:#fff4e0;
+  --shadow:0 1px 2px rgba(16,24,40,.04),0 1px 3px rgba(16,24,40,.06);--r:14px}
+@media (prefers-color-scheme:dark){:root{
+  --bg:#0f1115;--panel:#171a21;--panel2:#1d2129;--ink:#eceef2;--ink2:#b8bdc7;--muted:#8a909b;--line:#262b35;
+  --brand:#6d8cff;--brand-ink:#0f1115;--up:#3ecf8e;--up-bg:#123326;--down:#ff6b5e;--down-bg:#3a1714;--warn:#f5b041;--warn-bg:#3a2a0c;
+  --shadow:none}}
+*{box-sizing:border-box}html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-feature-settings:"tnum" 1,"cv11" 1}
+.wrap{max-width:1080px;margin:0 auto;padding:0 16px 40px}header .wrap{padding-bottom:0}a.btn{text-decoration:none}
+.scroll.fit table{min-width:0}@media(max-width:559px){.hide-s{display:none}}
+header{position:sticky;top:0;z-index:5;background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border-bottom:1px solid var(--line)}
+.top{display:flex;align-items:center;gap:10px;padding:12px 0 8px;padding-top:max(12px,env(safe-area-inset-top))}
+.logo{width:30px;height:30px;border-radius:9px;background:var(--brand);display:grid;place-items:center;color:var(--brand-ink);font-weight:700;font-size:13px}
+.title{font-weight:700;font-size:16px;letter-spacing:-.01em}.sub{color:var(--muted);font-size:12px}
+.badge{display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:600;background:var(--panel2);color:var(--ink2);border:1px solid var(--line)}
+.badge.up{background:var(--up-bg);color:var(--up);border-color:transparent}.badge.down{background:var(--down-bg);color:var(--down);border-color:transparent}
+.badge.warn{background:var(--warn-bg);color:var(--warn);border-color:transparent}
+.dot{width:7px;height:7px;border-radius:50%;background:currentColor}
+.spacer{flex:1}
+.tabs{display:flex;gap:4px;overflow-x:auto;scrollbar-width:none;padding-bottom:8px}.tabs::-webkit-scrollbar{display:none}
+.tab{border:0;background:transparent;color:var(--ink2);font:inherit;font-weight:500;padding:7px 12px;border-radius:9px;white-space:nowrap;cursor:pointer}
+.tab.on{background:var(--panel);color:var(--ink);box-shadow:var(--shadow);border:1px solid var(--line)}
+.grid{display:grid;gap:12px;margin-top:14px}
+.g4{grid-template-columns:repeat(2,minmax(0,1fr))}@media(min-width:760px){.g4{grid-template-columns:repeat(4,minmax(0,1fr))}.g2{grid-template-columns:3fr 2fr}.g2e{grid-template-columns:1fr 1fr}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--shadow);padding:16px;min-width:0}
+.card h3{margin:0 0 12px;font-size:13px;font-weight:600;color:var(--ink2);display:flex;align-items:center;gap:8px}
+.card h3 .r{margin-left:auto;font-weight:500;color:var(--muted);font-size:12px}
+.kpi .lab{color:var(--muted);font-size:12px;font-weight:500}.kpi .val{font-size:22px;font-weight:700;letter-spacing:-.02em;margin-top:2px}
+.kpi .foot{font-size:12px;color:var(--muted);margin-top:2px}
+.up{color:var(--up)}.down{color:var(--down)}.muted{color:var(--muted)}.small{font-size:12px}
+table{width:100%;border-collapse:collapse}th,td{padding:8px 6px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+th{font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);font-weight:600}tr:last-child td{border-bottom:0}
+td.n,th.n{text-align:right;white-space:nowrap}.scroll{overflow-x:auto;margin:0 -6px}.scroll table{min-width:560px}
+.bar{height:8px;border-radius:999px;background:var(--panel2);overflow:hidden;border:1px solid var(--line)}.bar>i{display:block;height:100%;background:var(--brand);border-radius:999px}
+.bar.ok>i{background:var(--up)}
+.row{display:flex;align-items:center;gap:10px}.row+.row{margin-top:12px}.row .k{width:128px;flex:none;color:var(--ink2)}.row .v{width:96px;flex:none;text-align:right;font-weight:600}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}.chip{border:1px solid var(--line);background:var(--panel);color:var(--ink2);font:inherit;font-size:12px;padding:5px 10px;border-radius:999px;cursor:pointer}
+.chip.on{background:var(--ink);color:var(--panel);border-color:var(--ink)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;border:1px solid var(--line);background:var(--panel);color:var(--ink);font:inherit;font-weight:600;padding:10px 14px;border-radius:11px;cursor:pointer;min-height:42px}
+.btn:active{transform:translateY(1px)}.btn.pri{background:var(--brand);border-color:var(--brand);color:var(--brand-ink)}
+.btn.danger{color:var(--down);border-color:color-mix(in srgb,var(--down) 40%,var(--line))}.btn.danger.fill{background:var(--down);color:#fff;border-color:var(--down)}
+.btn[disabled]{opacity:.45;cursor:not-allowed}
+.btns{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}@media(min-width:560px){.btns{grid-template-columns:repeat(3,minmax(0,1fr))}}
+.fgrid{display:grid;grid-template-columns:1fr 1fr;gap:8px}.fgrid label{display:block;font-size:12px;color:var(--muted);margin-bottom:4px}
+.seg{display:grid;grid-template-columns:1fr 1fr;border:1px solid var(--line);border-radius:11px;overflow:hidden}.seg button{border:0;background:var(--panel2);color:var(--ink2);font:inherit;font-weight:600;min-height:44px;cursor:pointer}
+.seg button.on{background:var(--brand);color:var(--brand-ink)}.pick{margin-top:10px;padding:10px 12px;border-radius:11px;background:var(--panel2);font-weight:600}
+input[type=number],input[type=date]{width:100%;font:inherit;padding:11px 12px;border-radius:11px;border:1px solid var(--line);background:var(--panel2);color:var(--ink);min-height:44px;-webkit-appearance:none;appearance:none}
+input[type=password],input[type=text]{width:100%;font:inherit;padding:11px 12px;border-radius:11px;border:1px solid var(--line);background:var(--panel2);color:var(--ink)}
+.feed{display:flex;flex-direction:column}.ev{display:flex;gap:10px;padding:9px 0;border-bottom:1px solid var(--line)}.ev:last-child{border-bottom:0}
+.ev .t{flex:none;width:58px;color:var(--muted);font-size:12px}.ev b{font-weight:600}.ev .m{white-space:pre-line;color:var(--ink2);font-size:13px}
+.lock{max-width:380px;margin:12vh auto 0;text-align:center}.lock .logo{width:48px;height:48px;font-size:18px;margin:0 auto 14px;border-radius:14px}
+.lock form{display:flex;flex-direction:column;gap:10px;margin-top:18px}
+.toast{position:fixed;left:50%;bottom:max(18px,env(safe-area-inset-bottom));transform:translateX(-50%);background:var(--ink);color:var(--panel);padding:10px 14px;border-radius:12px;font-weight:500;box-shadow:0 8px 24px rgba(0,0,0,.2);z-index:20;max-width:92vw;display:none}
+.modal{position:fixed;inset:0;background:rgba(10,12,16,.5);display:none;align-items:flex-end;justify-content:center;z-index:30;padding:16px}
+.modal .box{background:var(--panel);border-radius:18px;padding:18px;max-width:420px;width:100%;border:1px solid var(--line)}
+@media(min-width:560px){.modal{align-items:center}}
+.pill{font-size:11px;font-weight:600;padding:2px 7px;border-radius:6px;background:var(--panel2);color:var(--ink2);white-space:nowrap}
+.pill.up{background:var(--up-bg);color:var(--up)}.pill.down{background:var(--down-bg);color:var(--down)}
+.lad{position:relative;height:36px;margin:14px 0 4px}.lad .track{position:absolute;left:0;right:0;top:14px;height:8px;border-radius:999px;background:linear-gradient(90deg,var(--down-bg),var(--panel2) 30%,var(--up-bg))}
+.lad .mk{position:absolute;top:0;transform:translateX(-50%);font-size:10px;color:var(--muted);text-align:center;white-space:nowrap}
+.lad .mk i{display:block;width:2px;height:12px;background:var(--line);margin:2px auto 0}
+.lad .now{position:absolute;top:10px;width:16px;height:16px;border-radius:50%;background:var(--brand);border:3px solid var(--panel);transform:translateX(-50%);box-shadow:var(--shadow)}
+.empty{color:var(--muted);padding:18px 0;text-align:center}
+svg .grid line{stroke:var(--line)}svg text{fill:var(--muted);font-size:13px;font-family:inherit}
+.tip{position:absolute;pointer-events:none;background:var(--ink);color:var(--panel);font-size:12px;padding:6px 8px;border-radius:8px;white-space:nowrap;display:none;transform:translate(-50%,-110%)}
+.section-note{color:var(--muted);font-size:12px;margin-top:10px}
+.hbar{display:flex;align-items:center;gap:8px}.hbar .bk{flex:1;height:8px;background:var(--panel2);border-radius:999px;position:relative;overflow:hidden}
+.hbar .bk i{position:absolute;top:0;bottom:0;border-radius:999px}
+</style></head><body>
+<div id="lockView" class="wrap"><div class="lock">
+  <div class="logo">1k</div>
+  <div class="title" style="font-size:20px">Options Bot</div>
+  <div class="sub">This page is encrypted. Enter your dashboard password.</div>
+  <form id="lockForm"><input id="pw" type="password" autocomplete="current-password" placeholder="Password" autofocus>
+  <label class="small muted" style="display:flex;align-items:center;gap:8px;justify-content:center"><input id="remember" type="checkbox"> Remember on this phone</label>
+  <button class="btn pri" id="openBtn">Unlock</button><div id="lockErr" class="small down"></div></form>
+</div></div>
+
+<div id="appView" style="display:none">
+<header><div class="wrap">
+  <div class="top">
+    <div class="logo">1k</div>
+    <div><div class="title">Options Bot</div><div class="sub" id="upd"></div></div>
+    <div class="spacer"></div><span id="mode" class="badge"></span><span id="runBadge" class="badge" style="display:none"></span>
+  </div>
+  <nav class="tabs" id="tabs"></nav>
+</div></header>
+<main class="wrap" id="main"></main>
+</div>
+<div class="toast" id="toast"></div>
+<div class="modal" id="modal"><div class="box"><div class="title" id="mTitle"></div><div class="sub" id="mBody" style="margin:6px 0 16px;font-size:13px"></div>
+<div class="btns" style="grid-template-columns:1fr 1fr"><button class="btn" id="mNo">Cancel</button><button class="btn danger fill" id="mYes">Confirm</button></div></div></div>
+
+<script>
+const BLOB = __BLOB__;
+/* ---------- decryption (PBKDF2-SHA256 -> HMAC-SHA256 counter stream, HMAC check) ---------- */
+const b64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+const hk = raw => crypto.subtle.importKey('raw', raw, {name:'HMAC', hash:'SHA-256'}, false, ['sign']);
+async function decrypt(pw){
+  const salt=b64(BLOB.salt), nonce=b64(BLOB.nonce), data=b64(BLOB.data), tag=b64(BLOB.tag);
+  const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(pw), 'PBKDF2', false, ['deriveBits']);
+  const bits = new Uint8Array(await crypto.subtle.deriveBits({name:'PBKDF2', salt, iterations:BLOB.rounds, hash:'SHA-256'}, base, 512));
+  const ek = await hk(bits.slice(0,32)), mk = await hk(bits.slice(32));
+  const macIn = new Uint8Array(nonce.length + data.length); macIn.set(nonce); macIn.set(data, nonce.length);
+  const mac = new Uint8Array(await crypto.subtle.sign('HMAC', mk, macIn));
+  if (mac.length !== tag.length || mac.some((x,i) => x !== tag[i])) throw new Error('wrong');
+  const jobs = [];
+  for (let i = 0; i < Math.ceil(data.length/32); i++){ const m = new Uint8Array(20); m.set(nonce); new DataView(m.buffer).setUint32(16, i); jobs.push(crypto.subtle.sign('HMAC', ek, m)); }
+  const ks = (await Promise.all(jobs)).map(x => new Uint8Array(x)), out = new Uint8Array(data.length);
+  for (let i = 0; i < data.length; i++) out[i] = data[i] ^ ks[i >> 5][i & 31];
+  return JSON.parse(new TextDecoder().decode(out));
+}
+/* ---------- helpers ---------- */
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const money = (x, d=2) => x == null || isNaN(x) ? '–' : (x < 0 ? '-$' : '$') + Math.abs(x).toLocaleString('en-US',{minimumFractionDigits:d, maximumFractionDigits:d});
+const smoney = x => x == null ? '–' : (x > 0 ? '+' : '') + money(x);
+const pct = (x, d=0) => x == null || isNaN(x) ? '–' : (x > 0 ? '+' : '') + (x*100).toFixed(d) + '%';
+const upct = (x, d=0) => x == null ? '–' : (x*100).toFixed(d) + '%';
+const cls = x => x > 0 ? 'up' : x < 0 ? 'down' : '';
+const store = {get(k){try{return localStorage.getItem(k)}catch(e){return null}}, set(k,v){try{localStorage.setItem(k,v)}catch(e){}}, del(k){try{localStorage.removeItem(k)}catch(e){}}};
+const when = iso => { if (!iso) return ''; const d = new Date(iso); return d.toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}); };
+const ago = iso => { const s = (Date.now() - new Date(iso)) / 1000; return s < 90 ? 'just now' : s < 5400 ? Math.round(s/60)+' min ago' : s < 129600 ? Math.round(s/3600)+' h ago' : Math.round(s/86400)+' days ago'; };
+function toast(msg){ const t=$('toast'); t.textContent=msg; t.style.display='block'; clearTimeout(t._h); t._h=setTimeout(()=>t.style.display='none', 3500); }
+function confirmBox(title, body){ return new Promise(res => { $('mTitle').textContent=title; $('mBody').textContent=body; $('modal').style.display='flex';
+  const done = v => { $('modal').style.display='none'; res(v); }; $('mYes').onclick=()=>done(true); $('mNo').onclick=()=>done(false); }); }
+const SETUPS = {orb:'Opening-range breakout', pullback:'Trend pullback', news:'Strong news', recovered:'Recovered'};
+const setupName = s => (s||'').split('+').map(x => SETUPS[x] || x).join(' + ');
+
+let D = null, TAB = store.get('p1k_tab') || 'overview';
+const TABS = [['overview','Overview'],['trades','Trades'],['setups','Setups'],['claude','Claude'],['tests','Tests'],['controls','Controls']];
+
+/* ---------- equity chart ---------- */
+function chart(pts){
+  if (pts.length < 2) return '<div class="empty">The equity curve starts after the first closed trade.</div>';
+  const W=640,H=220,L=56,R=12,T=12,B=26, ys=pts.map(p=>p.eq); let lo=Math.min(...ys), hi=Math.max(...ys); const pad=(hi-lo)*.12||10; lo-=pad; hi+=pad;
+  const x=i=>L+i*(W-L-R)/(pts.length-1), y=v=>T+(hi-v)*(H-T-B)/(hi-lo);
+  const line=pts.map((p,i)=>(i?'L':'M')+x(i).toFixed(1)+' '+y(p.eq).toFixed(1)).join('');
+  const area=line+`L${x(pts.length-1)} ${H-B}L${x(0)} ${H-B}Z`, up=ys[ys.length-1]>=ys[0], col=up?'var(--up)':'var(--down)';
+  let g=''; for(let k=0;k<4;k++){const v=lo+(hi-lo)*k/3; g+=`<line x1="${L}" x2="${W-R}" y1="${y(v)}" y2="${y(v)}"/><text x="${L-8}" y="${y(v)+4}" text-anchor="end">${money(v,0)}</text>`;}
+  const dots=pts.map((p,i)=>`<circle cx="${x(i)}" cy="${y(p.eq)}" r="${i?3.5:0}" fill="var(--panel)" stroke="${col}" stroke-width="2"/>`).join('');
+  const hits=pts.map((p,i)=>`<rect x="${x(i)-Math.max(6,(W-L-R)/(pts.length-1)/2)}" y="${T}" width="${Math.max(12,(W-L-R)/(pts.length-1))}" height="${H-T-B}" fill="transparent" data-i="${i}"/>`).join('');
+  return `<div style="position:relative" id="eqWrap"><svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Account value after each trade">
+   <g class="grid">${g}</g><path d="${area}" fill="${col}" fill-opacity=".08"/><path d="${line}" fill="none" stroke="${col}" stroke-width="2.25" stroke-linejoin="round"/>${dots}
+   <text x="${L}" y="${H-6}">${esc(when(pts[0].t).split(',')[0])}</text><text x="${W-R}" y="${H-6}" text-anchor="end">${esc(when(pts[pts.length-1].t).split(',')[0])}</text>${hits}</svg><div class="tip" id="eqTip"></div></div>`;
+}
+function wireChart(pts){
+  const w=$('eqWrap'); if(!w) return; const tip=$('eqTip'), svg=w.querySelector('svg');
+  w.querySelectorAll('rect[data-i]').forEach(r=>{ const show=()=>{ const p=pts[+r.dataset.i], c=svg.querySelectorAll('circle')[+r.dataset.i], b=c.getBoundingClientRect(), wb=w.getBoundingClientRect();
+    tip.innerHTML=`<b>${money(p.eq)}</b>${p.label?` · ${esc(p.label)} <span class="${cls(p.pnl)}">${smoney(p.pnl)}</span>`:' · start'}<br><span style="opacity:.7">${esc(when(p.t))}</span>`;
+    tip.style.left=(b.left-wb.left+b.width/2)+'px'; tip.style.top=(b.top-wb.top)+'px'; tip.style.display='block'; };
+    r.addEventListener('mouseenter',show); r.addEventListener('click',show); r.addEventListener('mouseleave',()=>tip.style.display='none'); });
+}
+
+/* ---------- views ---------- */
+function kpis(){
+  const a=D.account, k=D.kpi; const today=a&&a.day_start?a.equity-a.day_start:null;
+  const card=(lab,val,foot,c='')=>`<div class="card kpi"><div class="lab">${lab}</div><div class="val ${c}">${val}</div><div class="foot">${foot}</div></div>`;
+  return `<div class="grid g4">
+   ${card('Account value', a?money(a.equity):money(D.curve.length?D.curve[D.curve.length-1].eq:null), a?`Today <span class="${cls(today)}">${smoney(today)}</span>`:'From the last closed trade')}
+   ${card('Net after real costs', smoney(k.net), `Paper ${smoney(k.paper_net)}`, cls(k.net))}
+   ${card('Win rate', k.win_rate==null?'–':upct(k.win_rate), `${k.trades} closed trades`)}
+   ${card('Profit factor', k.pf==null?'–':k.pf.toFixed(2), `Worst drop ${upct(k.max_dd)}`)}</div>`;
+}
+function openTrade(){
+  const o=D.open; if(!o) return `<div class="card"><h3>Open trade</h3><div class="empty">No open trade${D.account&&D.account.paused?' · new trades paused':''}</div></div>`;
+  const last=o.last??o.entry, ch=last/o.entry-1, lo=o.stop*0.97, hi=o.tp2*1.03, pos=v=>Math.max(9,Math.min(91,(v-lo)/(hi-lo)*100));
+  return `<div class="card"><h3>Open trade <span class="r">${esc(setupName(o.setup))}</span></h3>
+   <div class="row" style="justify-content:space-between"><div><div style="font-size:18px;font-weight:700">${esc(o.contract)}</div><div class="muted small">${o.qty} contracts @ ${money(o.entry)} · opened ${esc(when(o.opened))}</div></div>
+   <div style="text-align:right"><div style="font-size:18px;font-weight:700" class="${cls(ch)}">${pct(ch)}</div><div class="muted small">last ${money(last)}</div></div></div>
+   <div class="lad"><div class="track"></div>
+     <div class="mk" style="left:${pos(o.stop)}%">Stop ${money(o.stop)}<i></i></div><div class="mk" style="left:${pos(o.entry)}%">Entry<i></i></div>
+     <div class="mk" style="left:${pos(o.tp1)}%">+${Math.round((o.tp1/o.entry-1)*100)}%<i></i></div><div class="mk" style="left:${pos(o.tp2)}%">+${Math.round((o.tp2/o.entry-1)*100)}%<i></i></div>
+     <div class="now" style="left:${pos(last)}%"></div></div>
+   <div class="section-note">The stop rests at Alpaca. Prices are from the last update; live moves arrive in the alerts feed.</div></div>`;
+}
+function golive(){
+  const rows=D.golive.map(g=>{ let v='–', w=0;
+    if(g.fmt==='n'){v=`${g.now} / ${g.goal}`; w=g.now/g.goal;}
+    else if(g.fmt==='x'){v=g.now==null?'–':`${g.now.toFixed(2)} / ${g.goal}`; w=(g.now||0)/g.goal;}
+    else if(g.fmt==='pct_max'){v=`${upct(g.now)} / <${upct(g.goal)}`; w=g.ok?1:0.3;}
+    else {v=g.now==null?'–':(g.now>0?'Yes':'Not yet'); w=g.ok?1:g.now==null?0:0.4;}
+    return `<div class="row"><div class="k">${esc(g.name)}</div><div class="bar ${g.ok?'ok':''}" style="flex:1"><i style="width:${Math.max(3,Math.min(100,w*100))}%"></i></div><div class="v">${v}</div></div>`;}).join('');
+  const luck=D.golive.find(g=>g.fmt==='luck');
+  return `<div class="card"><h3>Go-live checklist <span class="r">${D.golive.filter(g=>g.ok).length} of ${D.golive.length} met</span></h3>${rows}
+    <div class="section-note">${esc(luck&&luck.note?('Luck check: '+luck.note+'. '):'')}Real money only after every bar is met on paper.</div></div>`;
+}
+function accountCard(){
+  const a=D.account, l=D.limits; if(!a) return '';
+  const flags=[a.killed?'<span class="badge down"><span class="dot"></span>Killed</span>':'', a.paused?'<span class="badge warn"><span class="dot"></span>Paused</span>':'',
+    a.pause_until&&a.pause_until>new Date().toISOString().slice(0,10)?`<span class="badge warn">No new trades until ${esc(a.pause_until)}</span>`:''].join(' ');
+  const r=(k,v)=>`<tr><td class="muted">${k}</td><td class="n">${v}</td></tr>`;
+  return `<div class="card"><h3>Account and limits ${flags}</h3><table>
+   ${r('Cash',money(a.cash))}${r('Deposited',money(a.deposits))}${r('Kill switch at',money(a.kill_floor))}
+   ${r('Trades today',`${a.trades_day} of ${l.per_day}`)}${r('Trades this week',`${a.trades_week} of ${l.per_week}`)}
+   ${r('Size per trade',`${upct(l.size)} of account, stop -${upct(l.stop)}`)}${r('Take profit',`+${upct(l.tp1)} (half), +${upct(l.tp2)}`)}
+   ${r('Daily / weekly pause',`-${upct(l.daily_loss)} / -${upct(l.weekly_loss)}`)}</table></div>`;
+}
+function funnelToday(){
+  const f=D.funnel[0]; if(!f) return '';
+  const sk=Object.entries(f.skips).sort((a,b)=>b[1]-a[1]); const max=Math.max(f.setups,1);
+  const NAMES={contract:'No good contract',claude:'Claude said no',spy:'SPY against it',fill:'Not filled',size:'Too expensive'};
+  const bar=(lab,n,c)=>`<div class="hbar" style="margin:8px 0"><div style="width:130px" class="small">${lab}</div><div class="bk"><i style="left:0;width:${n/max*100}%;background:${c}"></i></div><div style="width:34px;text-align:right;font-weight:600">${n}</div></div>`;
+  return `<div class="card"><h3>Setups to trades <span class="r">${esc(f.day)}</span></h3>${bar('Setups seen',f.setups,'var(--brand)')}
+   ${sk.map(([k,n])=>bar(NAMES[k]||k,n,'var(--muted)')).join('')}${bar('Traded',f.trades,'var(--up)')}</div>`;
+}
+function feedCard(){ return `<div class="card"><h3>Live alerts <span class="r" id="feedNote">loading…</span></h3><div class="feed" id="feed"></div></div>`; }
+
+function vOverview(){
+  return kpis() + `<div class="grid g2"><div class="card"><h3>Account value after each trade</h3>${chart(D.curve)}</div>${openTrade()}</div>
+  <div class="grid g2">${feedCard()}<div class="grid" style="margin-top:0">${golive()}${funnelToday()}</div></div>
+  <div class="grid g2e">${accountCard()}${lessonCard(D.claude.lessons[0], 'Claude\'s latest notes')}</div>`;
+}
+let TF='all';
+function vTrades(){
+  const t=D.trades.filter(x=>TF==='all'||(TF==='win'?x.pnl>0:x.pnl<=0));
+  const wins=D.trades.filter(x=>x.pnl>0).length;
+  return `<div class="grid"><div class="card"><h3>All trades <span class="r">${D.trades.length} closed · ${wins} wins</span></h3>
+  <div class="chips">${[['all','All'],['win','Wins'],['loss','Losses']].map(([k,n])=>`<button class="chip ${TF===k?'on':''}" data-tf="${k}">${n}</button>`).join('')}</div>
+  ${t.length?`<div class="scroll"><table><tr><th>Closed</th><th>Contract</th><th>Setup</th><th>Claude</th><th class="n">In / out</th><th class="n">P&amp;L</th><th>Why it ended</th></tr>
+  ${t.map(x=>`<tr><td class="small">${esc(when(x.closed))}</td><td><b>${esc(x.contract)}</b><div class="muted small">${x.qty} × ${esc(x.direction||'')}</div></td>
+   <td class="small">${esc(setupName(x.setup))}</td><td>${x.grade?`<span class="pill">${esc(x.grade)}</span>`:''}${x.win_prob!=null?`<div class="muted small">${upct(x.win_prob)} win</div>`:''}</td>
+   <td class="n small">${money(x.entry)}<br>${money(x.exit)}</td><td class="n"><b class="${cls(x.pnl)}">${smoney(x.pnl)}</b><div class="small ${cls(x.pct)}">${pct(x.pct)}</div></td>
+   <td class="small">${esc(x.why)}${x.mfe!=null?`<div class="muted">best ${pct(x.mfe)}, worst ${pct(x.mae)}</div>`:''}</td></tr>`).join('')}</table></div>`:'<div class="empty">No trades here yet</div>'}</div></div>`;
+}
+function boardTable(rows, label){
+  if(!rows||!rows.length) return '';
+  const mx=Math.max(...rows.map(r=>Math.abs(r.avg_1h||0)),0.001);
+  return `<div class="scroll fit"><table><tr><th>${esc(label)}</th><th class="n">Setups</th><th>Avg 1 hr later</th><th class="n">Right</th><th class="n hide-s">By close</th></tr>
+  ${rows.map(r=>{const v=r.avg_1h||0, w=Math.abs(v)/mx*50; return `<tr><td>${esc(label==='Setup'?setupName(r.name.replace(' + another','')) + (r.name.includes('+')?' + another':''):r.name)}</td><td class="n">${r.n}</td>
+   <td style="min-width:110px"><div class="hbar"><div class="bk"><i style="${v>=0?`left:50%;width:${w}%;background:var(--up)`:`left:${50-w}%;width:${w}%;background:var(--down)`}"></i></div><span class="small ${cls(r.avg_1h)}" style="width:58px;text-align:right">${r.avg_1h==null?'–':pct(r.avg_1h,2)}</span></div></td>
+   <td class="n">${r.right_1h==null?'–':upct(r.right_1h)}</td><td class="n hide-s ${cls(r.avg_close)}">${r.avg_close==null?'–':pct(r.avg_close,2)}</td></tr>`}).join('')}</table></div>`;
+}
+let BD='Setup';
+function vSetups(){
+  const b=D.board, all=(b.All||[])[0];
+  const dims=['Setup','Direction','Time of day','What happened','Symbol'];
+  const NAMES={contract:'No good contract',claude:'Claude said no',spy:'SPY against it',fill:'Not filled',size:'Too expensive'};
+  return `<div class="grid"><div class="card"><h3>Setup scoreboard <span class="r">${D.board_n} setups scored</span></h3>
+   <div class="muted small" style="margin:-4px 0 12px">How far the stock moved in the setup's direction after it fired, whether or not it was traded. A setup with an edge shows a positive average and is right more than half the time, over many setups.</div>
+   ${all?`<div class="grid g4" style="margin:0 0 14px"><div class="kpi"><div class="lab">Avg 1 hr later</div><div class="val ${cls(all.avg_1h)}">${all.avg_1h==null?'–':pct(all.avg_1h,2)}</div></div>
+     <div class="kpi"><div class="lab">Right after 1 hr</div><div class="val">${all.right_1h==null?'–':upct(all.right_1h)}</div></div>
+     <div class="kpi"><div class="lab">Avg by the close</div><div class="val ${cls(all.avg_close)}">${all.avg_close==null?'–':pct(all.avg_close,2)}</div></div>
+     <div class="kpi"><div class="lab">Setups</div><div class="val">${all.n}</div></div></div>`:''}
+   <div class="chips">${dims.map(d=>`<button class="chip ${BD===d?'on':''}" data-bd="${esc(d)}">${esc(d)}</button>`).join('')}</div>
+   ${D.board_n?boardTable(b[BD],BD):'<div class="empty">The scoreboard fills from the first session after this upgrade.</div>'}</div>
+   <div class="card"><h3>Setups to trades, by day</h3>${D.funnel.length?`<div class="scroll fit"><table><tr><th>Day</th><th class="n">Setups</th><th class="n">Trades</th><th>Skipped because</th></tr>
+   ${D.funnel.map(f=>`<tr><td>${esc(f.day)}</td><td class="n">${f.setups}</td><td class="n"><b>${f.trades}</b></td><td class="small">${Object.entries(f.skips).sort((a,b)=>b[1]-a[1]).map(([k,n])=>`${esc(NAMES[k]||k)} ${n}`).join(' · ')||'–'}</td></tr>`).join('')}</table></div>`:'<div class="empty">No setups yet</div>'}</div></div>`;
+}
+function lessonCard(l, title){
+  if(!l) return `<div class="card"><h3>${esc(title)}</h3><div class="empty">Claude writes its first notes after the next close.</div></div>`;
+  return `<div class="card"><h3>${esc(title)} <span class="r">${esc(l.day)}</span></h3><div style="margin-bottom:8px">${esc(l.summary||'')}</div>
+   <ol style="margin:0;padding-left:18px">${(l.lessons||[]).map(x=>`<li style="margin:4px 0">${esc(x)}</li>`).join('')}</ol>
+   ${l.watch_tomorrow?`<div class="section-note"><b>Next session:</b> ${esc(l.watch_tomorrow)}</div>`:''}</div>`;
+}
+function vClaude(){
+  const c=D.claude, p=c.plan, g=D.grades;
+  const plan=p?`<div style="margin-bottom:10px">${esc(p.summary)}</div>${(p.bias||[]).length?`<table><tr><th>Name</th><th>Leaning</th><th>Why</th></tr>${p.bias.map(b=>`<tr><td><b>${esc(b.symbol)}</b></td><td><span class="pill ${b.direction==='call'?'up':b.direction==='put'?'down':''}">${esc(b.direction)}</span></td><td class="small">${esc(b.why)}</td></tr>`).join('')}</table>`:''}
+    ${(p.avoid||[]).length?`<div class="section-note">Skipping today: ${esc(p.avoid.join(', '))}</div>`:''}`:'<div class="empty">No game plan yet today</div>';
+  const gr=Object.entries(g);
+  return `<div class="grid g2e"><div class="card"><h3>Morning game plan <span class="r">${esc(c.plan_day||'')}</span></h3>${plan}</div>
+   <div class="card"><h3>How good are Claude's calls?</h3><table>
+    ${gr.map(([k,v])=>`<tr><td>Grade <b>${esc(k)}</b></td><td class="n">${v.trades} trades</td><td class="n">${upct(v.win_rate)} win</td><td class="n ${cls(v.avg)}">${smoney(v.avg)} avg</td></tr>`).join('')||'<tr><td class="muted">No graded trades yet</td></tr>'}</table>
+    <div class="section-note">${c.rejected.n?`Claude said no to ${c.rejected.n} setups; followed on paper they averaged <b class="${cls(c.rejected.avg)}">${pct(c.rejected.avg)}</b> per trade. `:''}
+    ${c.brier&&c.brier.n>=5?`Win-chance score ${c.brier.brier.toFixed(3)} vs ${c.brier.base.toFixed(3)} for guessing the average (lower is better).`:'Its win-chance forecasts are scored from 5 trades.'}</div></div></div>
+   <div class="grid">${c.lessons.length?c.lessons.map((l,i)=>lessonCard(l, i?'Earlier notes':'Latest notes after the close')).join(''):lessonCard(null,'Notes after the close')}</div>`;
+}
+function vTests(){
+  const s=D.shadow;
+  return `<div class="grid"><div class="card"><h3>Filter tests <span class="r">logged only, nothing blocked</span></h3>
+   <div class="muted small" style="margin:-4px 0 10px">Each row asks: if this rule had been on, which trades would it have skipped, and how did those trades do? A rule is only switched on after it proves itself over many trades.</div>
+   <div class="scroll"><table><tr><th>Rule</th><th class="n">Trades tested</th><th class="n">Would skip</th><th class="n">Those made</th><th class="n">The rest made</th></tr>
+   ${s.map(r=>`<tr><td><b>${esc(r.name.replace(/_/g,' '))}</b><div class="muted small">${esc(r.rule)}</div></td><td class="n">${r.tested}</td><td class="n">${r.would_skip}</td>
+    <td class="n ${cls(r.skipped_net)}">${r.tested?smoney(r.skipped_net):'–'}</td><td class="n ${cls(r.kept_net)}">${r.tested?smoney(r.kept_net):'–'}</td></tr>`).join('')}</table></div></div>
+   <div class="card"><h3>Other paper tests and costs</h3>${D.tests.length?`<ul style="margin:0;padding-left:18px">${D.tests.map(x=>`<li style="margin:5px 0">${esc(x)}</li>`).join('')}</ul>`:'<div class="empty">These fill in as trades close</div>'}</div>
+   <div class="card"><h3>Recent bot activity</h3><div class="feed">${D.events.map(e=>`<div class="ev"><div class="t">${esc(when(e.ts))}</div><div><b>${esc(e.kind)}</b><div class="m">${esc(e.text)}</div></div></div>`).join('')}</div></div></div>`;
+}
+let PK_SIDE='C';
+function occ(){ const root=($('pkRoot').value||'').trim().toUpperCase(), k=parseFloat($('pkStrike').value), d=$('pkExp').value;
+  if(!/^[A-Z]{1,6}$/.test(root)||!(k>0)||!/^\d{4}-\d{2}-\d{2}$/.test(d)) return null;
+  return root+d.slice(2,4)+d.slice(5,7)+d.slice(8,10)+PK_SIDE+String(Math.round(k*1000)).padStart(8,'0'); }
+function pickLabel(){ const o=occ(), el=$('pkShow'); if(!el) return; if(!o){ el.textContent='Fill in ticker, strike and expiry'; return; }
+  const d=new Date($('pkExp').value+'T12:00');
+  el.textContent=`${o.slice(0,o.length-15)} ${d.toLocaleDateString('en-US',{month:'short',day:'numeric'})} $${parseFloat($('pkStrike').value)} ${PK_SIDE==='C'?'call':'put'}`; }
+async function buyPick(){
+  const o=occ(); if(!o){ toast('Fill in ticker, strike and expiry first'); return; }
+  const q=parseInt($('pkQty').value,10), L=D.limits;
+  if(!await confirmBox('Buy '+$('pkShow').textContent+'?', `The running bot buys it at a limit near the ask with the normal size (up to ${upct(L.size)} of the account${q>0?', at most '+q+' contracts':''}). Then the same sell rules as its own trades: stop -${upct(L.stop)}, half sold at +${upct(L.tp1)}, the rest at +${upct(L.tp2)} or on the trailing stop, and the end-of-day exits. It refuses if a trade is already open, a limit is hit, or the quote looks broken.`)) return;
+  sendCmd('buy '+o+(q>0?' qty '+q:''));
+}
+function vControls(){
+  const tok=store.get('p1k_gh'), c=D.control;
+  const cmd=(c.control_topic? '':' disabled');
+  const loose=D.account&&D.account.loose_day&&D.account.loose_day===D.account.day;
+  const nextFri=(()=>{const d=new Date(); d.setDate(d.getDate()+((12-d.getDay())%7||7)); return d.toISOString().slice(0,10);})();
+  return `<div class="grid g2e">
+   <div class="card"><h3>Make a trade more likely <span class="r">today only</span></h3>
+    <div class="muted small" style="margin:-4px 0 12px">Less picky still waits for a real setup and keeps every limit, size, stop and exit. It accepts wider option spreads, thinner volume, a wider delta range, SPY moving the other way, and a Claude grade B. It ends at the close.</div>
+    <div class="btns" style="grid-template-columns:1fr 1fr"><button class="btn pri" data-cmd="loose"${cmd}>Less picky today</button><button class="btn" data-cmd="strict"${cmd}>Back to normal</button></div>
+    ${loose?'<div class="section-note up">Less picky was on at the last page refresh.</div>':''}</div>
+   <div class="card"><h3>Trade a specific option <span class="r">your pick</span></h3>
+    <div class="fgrid">
+     <div><label for="pkRoot">Ticker</label><input id="pkRoot" type="text" placeholder="e.g. AMD" autocapitalize="characters" autocomplete="off" spellcheck="false"></div>
+     <div><label>Type</label><div class="seg"><button data-side="C" class="${PK_SIDE==='C'?'on':''}">Call</button><button data-side="P" class="${PK_SIDE==='P'?'on':''}">Put</button></div></div>
+     <div><label for="pkStrike">Strike</label><input id="pkStrike" type="number" inputmode="decimal" step="0.5" placeholder="142"></div>
+     <div><label for="pkExp">Expiry</label><input id="pkExp" type="date" value="${nextFri}"></div>
+     <div><label for="pkQty">Max contracts (optional)</label><input id="pkQty" type="number" inputmode="numeric" min="1" placeholder="auto"></div>
+     <div style="display:flex;align-items:flex-end"><button class="btn pri" id="pkBuy" style="width:100%"${cmd}>Buy it</button></div></div>
+    <div class="pick" id="pkShow">Fill in ticker, strike and expiry</div>
+    <div class="muted small" style="margin-top:8px">Same sell rules as the bot's own trades. Claude does not grade it. It buys only while a trading run is on, from 9:35 AM to 45 min before the close (New York time). Outside a run, press Start trading run below first.</div></div>
+   <div class="card"><h3>While the bot is trading <span class="r">phone commands</span></h3>
+   <div class="card"><h3>While the bot is trading <span class="r">phone commands</span></h3>
+    <div class="muted small" style="margin:-4px 0 12px">Sent to the running bot, which reads them every 30 seconds during market hours. Replies arrive in the alerts feed and on your phone.</div>
+    <div class="btns">
+     <button class="btn" data-cmd="status"${cmd}>Status</button><button class="btn" data-cmd="pause"${cmd}>Pause new trades</button><button class="btn" data-cmd="resume"${cmd}>Resume</button>
+     <button class="btn danger" data-cmd="close"${cmd}>Sell open trade</button><button class="btn danger fill" data-cmd="kill"${cmd}>Kill: sell all, stop</button></div>
+    ${c.control_topic?'':'<div class="section-note down">The CONTROL_TOPIC secret is not set, so phone commands are off.</div>'}</div>
+   <div class="card"><h3>Any time <span class="r">GitHub actions</span></h3>
+    <div class="muted small" style="margin:-4px 0 12px">Starts the options-agent workflow on GitHub. Works outside market hours too. Takes about a minute to start.</div>
+    <div class="btns">
+     <button class="btn pri" data-gh="run-now"${tok?'':' disabled'}>Start trading run</button><button class="btn" data-gh="scorecard"${tok?'':' disabled'}>Refresh this page</button>
+     <button class="btn" data-gh="status"${tok?'':' disabled'}>Status to phone</button><button class="btn danger" data-gh="close-trade"${tok?'':' disabled'}>Sell open trade</button>
+     <button class="btn danger fill" data-gh="kill"${tok?'':' disabled'}>Kill: sell all, stop</button></div>
+    <div id="runs" class="section-note"></div>
+    <details style="margin-top:12px"${tok?'':' open'}><summary class="small" style="cursor:pointer">${tok?'GitHub key saved on this phone · change':'Connect GitHub (one time, about 2 minutes)'}</summary>
+     <ol class="small muted" style="padding-left:18px"><li>Open <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">GitHub › New fine-grained token</a>.</li>
+      <li>Repository access: <b>Only select repositories</b> › ${esc(D.repo.split('/')[1])}.</li><li>Permissions › Repository › <b>Actions: Read and write</b>. Nothing else.</li>
+      <li>Generate, copy, paste here. It is kept only in this browser on this phone.</li></ol>
+     <div class="row" style="margin-top:8px"><input id="tok" type="password" placeholder="github_pat_…"><button class="btn" id="tokSave">Save</button>${tok?'<button class="btn" id="tokDel">Remove</button>':''}</div></details></div>
+   <div class="card"><h3>Links</h3><div class="btns">
+     <a class="btn" href="https://github.com/${esc(D.repo)}/actions/workflows/options-agent.yml" target="_blank" rel="noopener">GitHub runs</a>
+     <a class="btn" href="https://app.alpaca.markets/paper/dashboard/overview" target="_blank" rel="noopener">Alpaca</a>
+     <button class="btn" id="lockNow">Lock page</button></div>
+    <div class="section-note">Watchlist: ${esc(D.limits.watchlist.join(', '))}</div></div></div>`;
+}
+const VIEWS={overview:vOverview,trades:vTrades,setups:vSetups,claude:vClaude,tests:vTests,controls:vControls};
+
+/* ---------- live data: ntfy alerts and GitHub runs ---------- */
+async function loadFeed(){
+  const el=$('feed'); if(!el) return; const t=D.control.alerts_topic;
+  if(!t){ $('feedNote').textContent='alerts topic not set'; return; }
+  try{
+    const r=await fetch(`https://ntfy.sh/${encodeURIComponent(t)}/json?poll=1&since=36h`); const txt=await r.text();
+    const ms=txt.split('\n').filter(Boolean).map(l=>{try{return JSON.parse(l)}catch(e){return null}}).filter(m=>m&&m.event==='message').reverse().slice(0,15);
+    el.innerHTML=ms.length?ms.map(m=>`<div class="ev"><div class="t">${esc(new Date(m.time*1000).toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'}))}</div><div><b>${esc(m.title||'Alert')}</b><div class="m">${esc((m.message||'').slice(0,300))}</div></div></div>`).join(''):'<div class="empty">No alerts in the last 36 hours</div>';
+    $('feedNote').textContent='live · '+new Date().toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'});
+  }catch(e){ $('feedNote').textContent='could not load'; }
+}
+async function gh(path, opts={}){
+  const tok=store.get('p1k_gh'); if(!tok) throw new Error('Connect GitHub first (Controls tab)');
+  const r=await fetch(`https://api.github.com/repos/${D.repo}/${path}`, {...opts, headers:{'Authorization':'Bearer '+tok,'Accept':'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28',...(opts.headers||{})}});
+  if(!r.ok) throw new Error(r.status===401||r.status===403?'GitHub key rejected (check its Actions permission)':'GitHub said '+r.status);
+  return r.status===204?null:r.json();
+}
+async function loadRuns(){
+  if(!store.get('p1k_gh')) return;
+  try{
+    const j=await gh('actions/workflows/options-agent.yml/runs?per_page=6'); const runs=j.workflow_runs||[];
+    const live=runs.find(r=>r.status==='in_progress'), b=$('runBadge');
+    b.style.display='inline-flex'; b.className='badge '+(live?'up':''); b.innerHTML=live?'<span class="dot"></span>Running':'Idle';
+    const el=$('runs'); if(el) el.innerHTML='Recent runs: '+runs.slice(0,4).map(r=>`<a href="${esc(r.html_url)}" target="_blank" rel="noopener">${esc(r.status==='completed'?r.conclusion:r.status)}</a> ${esc(ago(r.created_at))}`).join(' · ');
+  }catch(e){}
+}
+async function sendCmd(c){
+  const ct=D.control.control_topic; if(!ct) return;
+  if((c==='kill'||c==='close') && !await confirmBox(c==='kill'?'Kill the bot?':'Sell the open trade?', c==='kill'?'Sells everything at market and stops all new trades until you send Resume.':'Sells the open trade at market now.')) return;
+  try{ const r=await fetch(`https://ntfy.sh/${encodeURIComponent(ct)}`,{method:'POST',body:`${c} 1k${D.control.pin?' '+D.control.pin:''}`});
+       if(!r.ok) throw new Error(r.status); toast(`Sent "${c.split(' ')[0]}". The running bot acts within 30 seconds and answers with a phone alert.`); setTimeout(loadFeed, 40000); }
+  catch(e){ toast('Could not send: '+e.message); }
+}
+async function runGh(a){
+  const names={'run-now':'Start a trading run','scorecard':'Refresh this page','status':'Status to phone','close-trade':'Sell the open trade?','kill':'Kill the bot?'};
+  if((a==='kill'||a==='close-trade') && !await confirmBox(names[a], a==='kill'?'Sells everything at market and stops all new trades. Send Resume later to restart.':'Sells the open trade at market now.')) return;
+  try{ await gh('actions/workflows/options-agent.yml/dispatches',{method:'POST',body:JSON.stringify({ref:'main',inputs:{action:a}})});
+       toast(a==='scorecard'?'Started. Reload this page in about 3 minutes.':'Started on GitHub. It begins in about a minute.'); setTimeout(loadRuns, 8000); }
+  catch(e){ toast(e.message); }
+}
+
+/* ---------- shell ---------- */
+function render(){
+  $('tabs').innerHTML=TABS.map(([k,n])=>`<button class="tab ${TAB===k?'on':''}" data-tab="${k}">${n}</button>`).join('');
+  $('main').innerHTML=VIEWS[TAB]();
+  if(TAB==='overview'){ wireChart(D.curve); loadFeed(); }
+  if(TAB==='controls') loadRuns();
+}
+document.addEventListener('click', e=>{
+  const t=e.target.closest('[data-tab],[data-tf],[data-bd],[data-cmd],[data-gh],[data-side],#pkBuy,#tokSave,#tokDel,#lockNow'); if(!t) return;
+  if(t.dataset.tab){ TAB=t.dataset.tab; store.set('p1k_tab',TAB); render(); window.scrollTo(0,0); }
+  else if(t.dataset.tf){ TF=t.dataset.tf; render(); }
+  else if(t.dataset.bd){ BD=t.dataset.bd; render(); }
+  else if(t.dataset.cmd) sendCmd(t.dataset.cmd);
+  else if(t.dataset.gh) runGh(t.dataset.gh);
+  else if(t.dataset.side){ PK_SIDE=t.dataset.side; document.querySelectorAll('[data-side]').forEach(b=>b.classList.toggle('on', b.dataset.side===PK_SIDE)); pickLabel(); }
+  else if(t.id==='pkBuy') buyPick();
+  else if(t.id==='tokSave'){ const v=$('tok').value.trim(); if(v){ store.set('p1k_gh',v); toast('GitHub key saved on this phone'); render(); } }
+  else if(t.id==='tokDel'){ store.del('p1k_gh'); render(); }
+  else if(t.id==='lockNow'){ try{sessionStorage.removeItem('p1k')}catch(e){} store.del('p1k_pw'); location.reload(); }
+});
+async function unlock(pw){
+  $('openBtn').disabled=true; $('openBtn').textContent='Unlocking…';
+  try{ D=await decrypt(pw); try{sessionStorage.setItem('p1k',pw)}catch(e){} if($('remember').checked) store.set('p1k_pw',pw);
+    $('lockView').style.display='none'; $('appView').style.display='block';
+    $('upd').textContent='Updated '+ago(D.updated)+' · '+when(D.updated);
+    $('mode').className='badge '+(D.paper?'':'down'); $('mode').textContent=D.paper?'Paper':'LIVE';
+    render(); loadRuns(); setInterval(()=>{ if(document.visibilityState==='visible'){ if(TAB==='overview') loadFeed(); loadRuns(); } }, 60000);
+  }catch(e){ if(e.message==='wrong') store.del('p1k_pw'); $('lockErr').textContent=e.message==='wrong'?'Wrong password.':'Could not open: '+e.message; $('openBtn').disabled=false; $('openBtn').textContent='Unlock'; }
+}
+document.addEventListener('input', e=>{ if(e.target.id&&e.target.id.startsWith('pk')) pickLabel(); });
+$('lockForm').addEventListener('submit', e=>{ e.preventDefault(); unlock($('pw').value); });
+try{ const s=sessionStorage.getItem('p1k')||store.get('p1k_pw'); if(s) unlock(s); }catch(e){}
+</script></body></html>

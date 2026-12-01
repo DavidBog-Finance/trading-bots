@@ -170,47 +170,57 @@ def round_tick(root: str, price: float, up: bool = False) -> float:
 
 
 def contract_problems(c: dict, underlying: str, today: date, earnings: date | None,
-                      next_trading_day: date | None = None, strict: bool = False) -> list:
+                      next_trading_day: date | None = None, strict: bool = False, loose: bool = False) -> list:
     """Why a contract fails 'What to trade' (empty list = passes). c has: expiry, delta, bid, ask, oi, volume.
     `next_trading_day`: a contract expiring by then would be force-sold at 15:30 today, so it is skipped
     (before a holiday, 2 calendar days can be just 1 trading day).
-    strict=True: the tighter rules used until 2026-11-30 (OI 1000+ always, ETF spread $0.03 flat)."""
+    strict=True: the tighter rules used until 2026-11-30 (OI 1000+ always, ETF spread $0.03 flat).
+    loose=True: "less picky today" (settings LOOSE_*)."""
     bad = []
     dte = (c["expiry"] - today).days
-    if not S.MIN_DTE <= dte <= S.MAX_DTE:
+    if not S.MIN_DTE <= dte <= max_dte(underlying):
         bad.append(f"{dte} days to expiry")
     elif next_trading_day and c["expiry"] <= next_trading_day:
         bad.append("expires next trading day")
     d = abs(c.get("delta") or 0)
-    if not S.MIN_DELTA <= d <= S.MAX_DELTA:
+    lo_d, hi_d = (S.LOOSE_MIN_DELTA, S.LOOSE_MAX_DELTA) if loose else (S.MIN_DELTA, S.MAX_DELTA)
+    if not lo_d <= d <= hi_d:
         bad.append(f"delta {d:.2f}")
     bid, ask = c.get("bid") or 0, c.get("ask") or 0
     if bid <= 0 or ask <= 0 or ask < bid:
         bad.append("no two-sided quote")
     else:
         mid, spread = (bid + ask) / 2, ask - bid
-        etf_max = S.MAX_SPREAD_ETF if strict else max(S.MAX_SPREAD_ETF, S.MAX_SPREAD_ETF_PCT * mid)
+        etf_pct = S.LOOSE_MAX_SPREAD_ETF_PCT if loose else S.MAX_SPREAD_ETF_PCT
+        etf_max = S.MAX_SPREAD_ETF if strict else max(S.MAX_SPREAD_ETF, etf_pct * mid)
         if underlying in S.ETFS and spread > etf_max + 1e-9:
             bad.append(f"spread ${spread:.2f}")
-        elif spread > S.MAX_SPREAD_PCT * mid + 1e-9:
+        elif spread > (S.LOOSE_MAX_SPREAD_PCT if loose else S.MAX_SPREAD_PCT) * mid + 1e-9:
             bad.append(f"spread {spread / mid:.0%} of mid")
     oi, vol = c.get("oi") or 0, c.get("volume")
-    busy = not strict and oi >= S.OI_FLOOR and vol is not None and vol >= S.LIQUID_VOLUME
-    if oi < S.MIN_OI and not busy:
+    min_oi, floor, liquid, min_vol = ((S.LOOSE_MIN_OI, S.LOOSE_OI_FLOOR, S.LOOSE_LIQUID_VOLUME, S.LOOSE_MIN_VOLUME) if loose
+                                      else (S.MIN_OI, S.OI_FLOOR, S.LIQUID_VOLUME, S.MIN_VOLUME))
+    busy = not strict and oi >= floor and vol is not None and vol >= liquid
+    if oi < min_oi and not busy:
         bad.append(f"open interest {oi:.0f}")
-    if c.get("volume") is not None and c["volume"] < S.MIN_VOLUME:
+    if c.get("volume") is not None and c["volume"] < min_vol:
         bad.append(f"volume {c['volume']:.0f}")
     if earnings and today <= earnings <= c["expiry"]:
         bad.append(f"earnings {earnings} before expiry")
     return bad
 
 
+def max_dte(underlying: str) -> int:
+    """ETFs have daily expiries, so this week's options are enough; single stocks may use next week's too."""
+    return S.MAX_DTE if underlying in S.ETFS else max(S.MAX_DTE, S.MAX_DTE_STOCK)
+
+
 def pick_contract(cands: list, underlying: str, today: date, earnings: date | None, budget: float,
-                  next_trading_day: date | None = None):
+                  next_trading_day: date | None = None, loose: bool = False):
     """Best passing contract that fits at least 1 whole contract in `budget`, or (None, reasons)."""
     ok, reasons = [], {}
     for c in cands:
-        bad = contract_problems(c, underlying, today, earnings, next_trading_day)
+        bad = contract_problems(c, underlying, today, earnings, next_trading_day, loose=loose)
         if not bad and contracts_for(budget, c["ask"]) < 1:
             bad = [f"1 contract costs ${c['ask'] * 100:.0f}, budget ${budget:.0f}"]
         if bad:
@@ -228,7 +238,8 @@ def pick_contract(cands: list, underlying: str, today: date, earnings: date | No
 
     def rank(c):
         dte = (c["expiry"] - today).days
-        friday = c["expiry"].weekday() == 4 and dte >= 3
+        # a Friday 3+ days out is preferred, but only within this week's window: next week's options are a fallback
+        friday = c["expiry"].weekday() == 4 and 3 <= dte <= S.MAX_DTE
         return (not friday, dte, abs(abs(c["delta"]) - 0.475), (c["ask"] - c["bid"]) / c["ask"])
     return sorted(ok, key=rank)[0], reasons
 
@@ -277,9 +288,9 @@ def iso_week(d: date) -> str:
 
 
 def entry_block(st: dict, now: datetime, equity: float, deposits: float, has_position: bool,
-                fomc_days: set, close: time | None = None) -> str | None:
+                fomc_days: set, close: time | None = None, start: str | None = None, end: str | None = None) -> str | None:
     """Why no new trade may open right now (None = allowed). `now` is New York time,
-    `close` today's market close (earlier on half days)."""
+    `close` today's market close (earlier on half days). start/end override the entry hours."""
     today = now.date().isoformat()
     if st.get("killed"):
         return "killed (send 'resume 1k' to restart)"
@@ -289,8 +300,8 @@ def entry_block(st: dict, now: datetime, equity: float, deposits: float, has_pos
         return "paused from phone"
     if has_position:
         return "one position at a time"
-    if not (hm(S.NEWS_START) <= now.time() and close_adjusted(now, close).time() < hm(S.ENTRY_END)):
-        return "outside entry hours"
+    if not (hm(start or S.NEWS_START) <= now.time() and close_adjusted(now, close).time() < hm(end or S.ENTRY_END)):
+        return "outside entry hours" if not start else f"outside hours for your own picks ({start} to 45 min before the close)"
     if today in fomc_days and between(now, "13:30", "14:30"):
         return "Fed decision window"
     if st.get("pause_until") and today < st["pause_until"]:
@@ -527,7 +538,7 @@ def grade_card(trades: list, cost_per_contract: float = 0.0) -> dict:
 # ---------- phone commands ----------
 
 SAFE_COMMANDS = {"status", "help"}
-COMMANDS = {"status", "help", "pause", "resume", "close", "kill", "full", "nofull"}
+COMMANDS = {"status", "help", "pause", "resume", "close", "kill", "full", "nofull", "loose", "strict", "buy"}
 
 
 def parse_command(text: str, pin: str, age_sec: float, max_age_sec: float = 600) -> tuple:
@@ -548,6 +559,94 @@ def parse_command(text: str, pin: str, age_sec: float, max_age_sec: float = 600)
     return cmd, None
 
 
+def loose_on(st: dict, today: date) -> bool:
+    """'Less picky' lasts for the day it was switched on."""
+    return st.get("loose_day") == today.isoformat()
+
+
+def parse_buy(text: str, today: date, pin: str = "") -> tuple:
+    """'buy NVDA261205P00142000 [qty 2] 1k 4821' or 'buy NVDA 142P 12/5 1k 4821' / 'buy nvda 142.5 put 12/5' ->
+    (OCC symbol, contract cap or None, problem or None). Everything after '1k' (the PIN) is ignored."""
+    words = (text or "").replace(",", " ").split()
+    low = [w.lower() for w in words]
+    if "1k" in low:
+        words = words[:low.index("1k")]
+    words = [w for w in words if w.lower() != "buy" and not (pin and w.lower() == pin.lower())]
+    cap = None
+    for i, w in enumerate(words):
+        if w.lower() in ("qty", "x") and i + 1 < len(words) and words[i + 1].isdigit():
+            cap = int(words[i + 1])
+            words = words[:i] + words[i + 2:]
+            break
+    for w in words:
+        if parse_occ(w.upper()):
+            return w.upper(), cap, None
+    if len(words) < 3:
+        return None, cap, "say which option, e.g. 'buy NVDA 142P 12/5'"
+    root = words[0].upper()
+    if not root.isalpha():
+        return None, cap, f"'{words[0]}' is not a ticker"
+    strike = side = exp = None
+    for w in words[1:]:
+        lw = w.lower()
+        if lw in ("call", "calls", "c"):
+            side = "C"
+        elif lw in ("put", "puts", "p"):
+            side = "P"
+        elif "/" in lw or "-" in lw:
+            parts = lw.replace("-", "/").split("/")
+            try:
+                if len(parts[0]) == 4:          # 2026-12-05
+                    exp = date(int(parts[0]), int(parts[1]), int(parts[2]))
+                else:                           # 12/5 or 12/5/26
+                    m, d = int(parts[0]), int(parts[1])
+                    y = (2000 + int(parts[2]) % 100) if len(parts) > 2 else today.year
+                    exp = date(y, m, d)
+                    if len(parts) == 2 and exp < today:
+                        exp = date(y + 1, m, d)
+            except (ValueError, IndexError):
+                return None, cap, f"can't read the date '{w}'"
+        else:
+            num = lw[:-1] if lw[-1:] in ("c", "p") else lw
+            if lw[-1:] in ("c", "p"):
+                side = lw[-1].upper()
+            try:
+                strike = float(num)
+            except ValueError:
+                return None, cap, f"can't read '{w}'"
+    if strike is None or side is None or exp is None:
+        return None, cap, "need ticker, strike, call or put, and expiry, e.g. 'buy NVDA 142P 12/5'"
+    return f"{root}{exp:%y%m%d}{side}{round(strike * 1000):08d}", cap, None
+
+
+def manual_problems(info: dict, bid: float, ask: float, today: date, next_trading_day: date | None,
+                    budget: float) -> list:
+    """Why your own pick can't be bought (empty = OK). Only sanity checks: the bot's own contract filters do
+    NOT apply to a contract you chose, but the size, stop and exit rules do."""
+    bad = []
+    dte = (info["expiry"] - today).days
+    if dte < 0:
+        bad.append("that option has expired")
+    elif next_trading_day and info["expiry"] <= next_trading_day:
+        bad.append("it expires by the next trading day, so the expiry rule would sell it today")
+    elif dte > S.MANUAL_MAX_DTE:
+        bad.append(f"it is {dte} days out (limit {S.MANUAL_MAX_DTE})")
+    if bid <= 0 or ask <= 0 or ask < bid:
+        bad.append("no two-sided quote right now")
+    elif (ask - bid) > S.MANUAL_MAX_SPREAD_PCT * (ask + bid) / 2:
+        bad.append(f"the spread is {(ask - bid) / ((ask + bid) / 2):.0%} of the price (limit {S.MANUAL_MAX_SPREAD_PCT:.0%})")
+    elif contracts_for(budget, ask) < 1:
+        bad.append(f"one contract costs ${ask * 100:,.0f}, more than this trade's ${budget:,.0f} budget")
+    return bad
+
+
+def manual_block(st: dict, now: datetime, equity: float, deposits: float, has_position: bool,
+                 fomc_days: set, close: time | None = None) -> str | None:
+    """The same limits as the bot's own entries, but your pick may be bought from 09:35 until 45 minutes
+    before the close (15:15, or 12:15 on a half day); the bot's own setups stop at 14:30."""
+    return entry_block(st, now, equity, deposits, has_position, fomc_days, close, start="09:35", end="15:15")
+
+
 # ---------- rebuilding memory from Alpaca ----------
 
 def parse_occ(symbol: str) -> dict | None:
@@ -566,7 +665,7 @@ def parse_occ(symbol: str) -> dict | None:
 # ---------- phone alerts: one clean format everywhere (pure, so tests pin the exact text) ----------
 
 SETUP_NAMES = {"orb": "Opening-range breakout", "pullback": "VWAP pullback", "news": "News",
-               "recovered": "Recovered from Alpaca"}
+               "recovered": "Recovered from Alpaca", "manual": "Your pick"}
 
 
 def fmt_money(x: float) -> str:
@@ -622,12 +721,13 @@ def buy_alert(symbol: str, qty: int, price: float, stop: float, stop_pct: float,
               setup: str, note: str, grade: str, win_prob, reason: str, size: str, size_why: str = "") -> tuple:
     """(title, body) for a filled buy. Titles stay plain ASCII (HTTP headers)."""
     lbl = contract_label(symbol)
-    claude = f"Claude: {grade}" + (f", {float(win_prob):.0%} win chance" if win_prob is not None else "")
+    claude = ("Your pick (Claude did not grade it)" if grade == "manual" else
+              f"Claude: {grade}" + (f", {float(win_prob):.0%} win chance" if win_prob is not None else ""))
     lines = [f"{qty} @ ${price:.2f} = {fmt_money(price * qty * 100)} ({size} size)",
              f"Stop ${stop:.2f} (-{stop_pct:.0%}), resting at Alpaca",
              f"Targets ${price * (1 + tp1):.2f} (+{tp1:.0%}) / ${price * (1 + tp2):.2f} (+{tp2:.0%})",
              f"Setup: {setup_name(setup)}. {_cap(_short(note, 110))}",
-             f"{claude}. {_short(reason)}"]
+             f"{claude}. {_short(reason)}" if grade != "manual" else claude]
     if size_why:
         lines.append(f"Standard size: {_short(size_why, 100)}")
     return f"BUY {lbl}", "\n".join(lines)
@@ -725,6 +825,9 @@ SHADOW_FILTERS = {
     "news_veto": "Claude's news score may only block trades, not start them",
     "macro_day": "no new entries on CPI or jobs-report days (like Fed days)",
     "old_contract_rules": "the stricter contract rules used until Nov 30 (open interest 1000+, ETF spread $0.03)",
+    "later_expiry": "this week's options only: no single-stock contract 8-14 days out (added Dec 1)",
+    "pricey_option": "skip when the option's implied volatility is 1.5x+ the stock's last 20 days of real moves",
+    "loose_mode": "trades only the normal rules allow (no 'less picky' trades)",
 }
 
 
@@ -1046,3 +1149,210 @@ def hold_report(results: list) -> str:
     return (f"Held overnight test ({n}): sold at 3:45 {act:+.0%} on average; 1 more day {day1:+.0%}; "
             f"up to {HOLD_TEST_DAYS} days {full:+.0%}. Best so far: {best}"
             + (" (under 15 trades is mostly luck)" if n < 15 else ""))
+
+
+# ---------- setup scoreboard: every setup scored on the stock, traded or not ----------
+
+def setup_record(sig, df: pd.DataFrame, now: datetime) -> dict | None:
+    """A setup to score later: the stock's price when it fired (last closed 5-min bar) and which way it
+    pointed. Every setup gets one, whatever happens to it (traded, skipped, blocked)."""
+    if df is None or not len(df):
+        return None
+    return {"ts": now.isoformat(timespec="seconds"), "day": now.date().isoformat(), "sym": sig.symbol,
+            "setup": "+".join([sig.setup, *sig.extra.get("also", [])]), "dir": sig.direction,
+            "time": "open" if now.time() < time(10, 30) else "midday" if now.time() < time(13, 30) else "afternoon",
+            "bar": df.index[-1].isoformat(), "px": round(float(df["close"].iloc[-1]), 4), "fate": None,
+            "m30": None, "m60": None, "close": None, "best": 0.0, "worst": 0.0}
+
+
+def setup_update(rec: dict, df: pd.DataFrame | None, final: bool = False) -> tuple:
+    """Score a setup with today's 5-min bars: the stock's move IN THE SETUP'S DIRECTION 30 and 60 minutes
+    after it fired, at the close (final=True, or the bars reach 15:55), and its best and worst point.
+    Returns (rec, done)."""
+    rec = dict(rec)
+    if df is not None and len(df) and rec.get("px"):
+        t0 = datetime.fromisoformat(rec["bar"])
+        sign = 1.0 if rec["dir"] == "call" else -1.0
+        px = rec["px"]
+        after = df[df.index > t0]
+        if len(after):
+            hi = sign * (float(after["high"].max() if sign > 0 else after["low"].min()) / px - 1)
+            lo = sign * (float(after["low"].min() if sign > 0 else after["high"].max()) / px - 1)
+            rec["best"], rec["worst"] = round(max(rec.get("best", 0.0), hi), 5), round(min(rec.get("worst", 0.0), lo), 5)
+            for key, mins in (("m30", 30), ("m60", 60)):
+                if rec.get(key) is None:
+                    hit = after[after.index >= t0 + timedelta(minutes=mins)]
+                    if len(hit):
+                        rec[key] = round(sign * (float(hit["close"].iloc[0]) / px - 1), 5)
+            rec["last"] = round(sign * (float(after["close"].iloc[-1]) / px - 1), 5)
+            if after.index[-1].time() >= time(15, 55):
+                final = True
+    if final:
+        rec["close"] = rec.get("last", 0.0)
+        return rec, True
+    return rec, False
+
+
+def _board_stats(rows: list) -> str:
+    n = len(rows)
+    m60 = [r["m60"] for r in rows if r.get("m60") is not None]
+    cl = [r["close"] for r in rows if r.get("close") is not None]
+    parts = [f"{n} setups"]
+    if m60:
+        parts.append(f"1 hr {sum(m60) / len(m60):+.2%} avg, right {sum(x > 0 for x in m60) / len(m60):.0%}")
+    if cl:
+        parts.append(f"close {sum(cl) / len(cl):+.2%}")
+    return ", ".join(parts)
+
+
+def scoreboard_stats(results: list, setup: str | None = None, direction: str | None = None,
+                     symbol: str | None = None) -> dict | None:
+    """Numbers for one slice of the scoreboard (for Claude's review): n, average 1-hour move, share right."""
+    rows = [r for r in results if (setup is None or r["setup"].split("+")[0] == setup)
+            and (direction is None or r["dir"] == direction) and (symbol is None or r["sym"] == symbol)
+            and r.get("m60") is not None]
+    if not rows:
+        return None
+    m = [r["m60"] for r in rows]
+    return {"n": len(rows), "avg_1h_move": round(sum(m) / len(m), 5), "right_1h": round(sum(x > 0 for x in m) / len(m), 3)}
+
+
+def scoreboard_report(results: list, min_n: int = 5) -> list:
+    """The setup scoreboard, one line per slice: how far the STOCK moved the setup's way 1 hour later
+    and by the close, by setup, direction, time of day and what happened to the setup. A setup with an
+    edge shows a positive average and right > 50% across many setups; under ~50 setups a slice is noise."""
+    if len(results) < min_n:
+        return []
+    out = [f"All: {_board_stats(results)}"]
+    dims = (("setup", lambda r: r["setup"].split("+")[0] + (" (2 setups agreed)" if "+" in r["setup"] else "")),
+            ("direction", lambda r: r["dir"] + "s"),
+            ("time", lambda r: r.get("time") or "?"),
+            ("what happened", lambda r: r.get("fate") or "?"))
+    for name, key in dims:
+        groups: dict = {}
+        for r in results:
+            groups.setdefault(key(r), []).append(r)
+        out.append(f"By {name}: " + "; ".join(f"{k}: {_board_stats(v)}" for k, v in sorted(groups.items())
+                                               if len(v) >= min_n or name == "what happened"))
+    by_sym: dict = {}
+    for r in results:
+        if r.get("m60") is not None:
+            by_sym.setdefault(r["sym"], []).append(r["m60"])
+    ranked = sorted(((sum(v) / len(v), k, len(v)) for k, v in by_sym.items() if len(v) >= min_n), reverse=True)
+    if len(ranked) >= 2:
+        out.append("Best names (1 hr): " + ", ".join(f"{k} {a:+.2%} ({n})" for a, k, n in ranked[:3])
+                   + "; worst: " + ", ".join(f"{k} {a:+.2%} ({n})" for a, k, n in ranked[-3:][::-1]))
+    return out
+
+
+# ---------- picking the best setup when several fire together ----------
+
+SETUP_ORDER = {"news": 0, "orb": 1, "pullback": 2}
+
+
+def rank_signals(sigs: list, bias: list | None = None, rel_vol: dict | None = None) -> list:
+    """Try the strongest setup first: two setups agreeing, then the morning game plan's bias (a setup
+    against the bias goes last), then news > opening range > pullback, then the busier stock (last bar's
+    volume vs today's average). Pure; the order only matters because one trade is open at a time."""
+    lean = {}
+    for b in bias or []:
+        if b.get("direction") in ("call", "put"):
+            lean[(b.get("symbol") or "").upper()] = b["direction"]
+
+    def key(s):
+        want = lean.get(s.symbol)
+        b = 0 if want == s.direction else 2 if want else 1
+        return (0 if s.extra.get("also") else 1, b, SETUP_ORDER.get(s.setup, 9), -(rel_vol or {}).get(s.symbol, 0.0))
+    return sorted(sigs, key=key)
+
+
+def rel_volume(df: pd.DataFrame | None) -> float | None:
+    """Last closed 5-min bar's volume vs today's earlier bars (1.0 = normal for today)."""
+    if df is None or len(df) < 3:
+        return None
+    avg = float(df["volume"].iloc[:-1].mean())
+    return round(float(df["volume"].iloc[-1]) / avg, 2) if avg > 0 else None
+
+
+# ---------- is the option expensive? (logged only) ----------
+
+def realized_vol(daily_closes, days: int = 20) -> float | None:
+    """The stock's real day-to-day moves over the last `days` sessions, annualised (same units as
+    implied volatility)."""
+    import math
+    closes = [float(x) for x in list(daily_closes)[-(days + 1):]]
+    rets = [math.log(b / a) for a, b in zip(closes, closes[1:]) if a > 0 and b > 0]
+    if len(rets) < 10:
+        return None
+    m = sum(rets) / len(rets)
+    var = sum((r - m) ** 2 for r in rets) / (len(rets) - 1)
+    return round(math.sqrt(var) * math.sqrt(252), 4)
+
+
+def iv_ratio(iv: float | None, rv: float | None) -> float | None:
+    return round(iv / rv, 2) if iv and rv and rv > 0 else None
+
+
+# ---------- structured numbers for the phone dashboard (the text reports above, as tables) ----------
+
+def _board_row(name: str, rows: list) -> dict:
+    m60 = [r["m60"] for r in rows if r.get("m60") is not None]
+    cl = [r["close"] for r in rows if r.get("close") is not None]
+    return {"name": name, "n": len(rows), "scored": len(m60),
+            "avg_1h": round(sum(m60) / len(m60), 5) if m60 else None,
+            "right_1h": round(sum(x > 0 for x in m60) / len(m60), 3) if m60 else None,
+            "avg_close": round(sum(cl) / len(cl), 5) if cl else None}
+
+
+def scoreboard_groups(results: list) -> dict:
+    """The setup scoreboard as tables: {dimension: [row, ...]}, each row n / average 1-hour move / share
+    right / average move by the close (moves in the setup's direction, as fractions)."""
+    keys = {"Setup": lambda r: r["setup"].split("+")[0] + (" + another" if "+" in r["setup"] else ""),
+            "Direction": lambda r: r["dir"] + "s",
+            "Time of day": lambda r: r.get("time") or "?",
+            "What happened": lambda r: r.get("fate") or "?",
+            "Symbol": lambda r: r["sym"]}
+    out = {}
+    for dim, key in keys.items():
+        groups: dict = {}
+        for r in results:
+            groups.setdefault(key(r), []).append(r)
+        out[dim] = sorted((_board_row(k, v) for k, v in groups.items()), key=lambda x: -x["n"])
+    out["All"] = [_board_row("All setups", results)] if results else []
+    return out
+
+
+def funnel_days(events: list) -> list:
+    """Per day, newest first: setups seen, trades, and skips by reason."""
+    days: dict = {}
+    for e in events:
+        k, day = e["kind"], (e.get("ts") or "")[:10]
+        if k in ("setup", "BUY") or k.startswith("skip:"):
+            d = days.setdefault(day, {"day": day, "setups": 0, "trades": 0, "skips": {}})
+            if k == "setup":
+                d["setups"] += 1
+            elif k == "BUY":
+                d["trades"] += 1
+            else:
+                d["skips"][k[5:]] = d["skips"].get(k[5:], 0) + 1
+    return [days[k] for k in sorted(days, reverse=True)]
+
+
+def shadow_table(trades: list, cost_per_contract: float = 0.0) -> list:
+    """The filter tests as rows: how many trades each filter would have skipped and how those did."""
+    import json as _json
+    rows = []
+    for t in trades:
+        try:
+            sh = _json.loads(t.get("shadow") or "{}")
+        except (TypeError, ValueError):
+            sh = {}
+        if sh:
+            rows.append((sh, t["pnl"] - cost_per_contract * (t.get("qty") or 0)))
+    out = []
+    for name, desc in SHADOW_FILTERS.items():
+        blocked = [p for sh, p in rows if sh.get(name)]
+        kept = [p for sh, p in rows if name in sh and not sh.get(name)]
+        out.append({"name": name, "rule": desc, "tested": len(blocked) + len(kept), "would_skip": len(blocked),
+                    "skipped_net": round(sum(blocked), 2), "kept_net": round(sum(kept), 2)})
+    return out

@@ -109,7 +109,7 @@ class Runner:
             q = int(float(pos.qty))
             if q < 0:
                 short_roots.add(info["root"])
-            elif info["root"] in S.WATCHLIST:
+            elif info["root"] in S.WATCHLIST or info["root"] in (store.get("manual_roots") or []):
                 held[pos.symbol] = (q, float(pos.avg_entry_price or 0))
         return {s: v for s, v in held.items() if R.parse_occ(s)["root"] not in short_roots}
 
@@ -162,7 +162,7 @@ class Runner:
     def roll(self, now: datetime, equity: float):
         today = now.date().isoformat()
         if self.st.get("day") != today:
-            self.st.update(day=today, day_start_equity=equity, trades_day=0, seen=[])
+            self.st.update(day=today, day_start_equity=equity, trades_day=0, seen=[], scored=[])
         wk = R.iso_week(now.date())
         if self.st.get("week") != wk:
             self.st.update(week=wk, week_start_equity=equity, trades_week=0)
@@ -180,7 +180,8 @@ class Runner:
             B.log.warning("[1k] earnings calendar failed (%s); single stocks skipped today", e)
             earn = {s: "unknown" for s in S.WATCHLIST if s not in S.ETFS}
         try:
-            plan = brain.game_plan(S.WATCHLIST, earn) if S.USE_CLAUDE and not brain.available() else None
+            plan = brain.game_plan(S.WATCHLIST, earn, self.recent_lessons()) \
+                if S.USE_CLAUDE and not brain.available() else None
         except Exception as e:
             B.log.warning("[1k] no game plan today: %s", e)
             plan = None
@@ -217,7 +218,7 @@ class Runner:
                 B.log.info("[1k] phone message ignored (%s)", problem)
             else:
                 try:
-                    self.handle(cmd)
+                    self.handle(cmd, msg.get("message") or "")
                 except Exception as e:
                     # Not marked done, so the next poll tries it again (3 tries, then give up and say so)
                     tries = self.st.get("cmd_tries", {})
@@ -231,7 +232,7 @@ class Runner:
                                  f"Check the Alpaca app.")
             store.put("cmd_since", msg["id"])
 
-    def handle(self, cmd: str):
+    def handle(self, cmd: str, text: str = ""):
         B.log.info("[1k] phone command: %s", cmd)
         if cmd == "status":
             B.notify(self.status_text(), "Status", "low", "bar_chart")
@@ -252,9 +253,21 @@ class Runner:
         elif cmd in ("nofull", "full"):
             self.st["full_enabled"] = cmd == "full"
             self.notify(f"Full-port trades are {'ON' if cmd == 'full' else 'OFF'}.", "Setting", tags="gear")
+        elif cmd == "loose":
+            self.st["loose_day"] = now_et().date().isoformat()
+            self.notify("Less picky for the rest of today: looser option filters, SPY may disagree, and a Claude "
+                        "grade B is taken. It still waits for a real setup and keeps every limit, stop and exit.\n"
+                        "Send 'strict 1k' to go back.", "Less picky today", tags="mag")
+        elif cmd == "strict":
+            self.st.pop("loose_day", None)
+            self.notify("Back to the normal filters.", "Normal filters", tags="straight_ruler")
+        elif cmd == "buy":
+            self.manual_buy(text)
         elif cmd == "help":
             B.notify("status 1k: account and open trade\nhelp 1k: this list\npause 1k / resume 1k: stop or restart new trades\n"
-                     "close 1k: sell the open trade now\nkill 1k: sell everything and stop\nfull 1k / nofull 1k: full-port on/off"
+                     "close 1k: sell the open trade now\nkill 1k: sell everything and stop\nfull 1k / nofull 1k: full-port on/off\n"
+                     "loose 1k / strict 1k: less picky today / back to normal\n"
+                     "buy NVDA 142P 12/5 1k: buy that option now (add 'qty 2' to cap contracts); normal stop and exits"
                      + ("\nCommands that change anything need your PIN at the end, e.g. 'kill 1k 1234'." if S.CONTROL_PIN else ""),
                      "Commands", "low", "information_source")
         self.save()
@@ -462,18 +475,15 @@ class Runner:
     # ---------- looking for a trade ----------
     def scan(self, now: datetime, acct, equity: float):
         st = self.st
-        why = R.entry_block(st, now, equity, self.deposits(), bool(self.position()), S.FOMC_DAYS,
-                            getattr(self, "close_today", None))
-        if why:
-            return why
         prep = store.get("prep") or {}
         earn = prep.get("earnings", {})
-        avoid = set((prep.get("plan") or {}).get("avoid", []))
+        plan = prep.get("plan") or {}
+        avoid = set(plan.get("avoid", []))
         spy = self.bars.get("SPY")
         if spy is None or not data.last_trade_age_ok(spy, now):
             return "SPY data stale"
         news_rows = global_state.recent_scores(hours=2, min_materiality=S.NEWS_MIN_MATERIALITY)
-        sigs = []
+        raw = []
         for sym in S.WATCHLIST:
             df = self.bars.get(sym)
             if df is None or not data.last_trade_age_ok(df, now):
@@ -485,23 +495,62 @@ class Runner:
                         R.news_signal(sym, df, R.strong_news([r for r in news_rows if r["symbol"] == sym],
                                                              datetime.now(timezone.utc)), now)):
                 if sig:
-                    key = f"{sym}|{sig.setup}|{sig.direction}|{df.index[-1].isoformat()}"
-                    if key not in st.get("seen", []):
-                        st.setdefault("seen", []).append(key)
-                        sigs.append(sig)
-        self.save()
-        if sigs and not C.DRY_RUN and self._held_options():
-            self._reconcile()   # Alpaca holds an option the memory lost: take it back instead of buying another
-            return "Alpaca holds an option the memory did not know about"
-        for sig in R.merge_signals(sigs):
-            store.event("setup", f"{sig.symbol} {'+'.join([sig.setup, *sig.extra.get('also', [])])} {sig.direction}")
-            spy_ok = R.spy_agrees(spy, sig.direction)
-            if not spy_ok:
-                store.event("skip:spy", f"{sig.symbol} {sig.setup} {sig.direction}: SPY disagrees")
-                continue
-            if self.try_trade(sig, now, acct, equity, earn):
-                return None
-        return None
+                    raw.append(sig)
+        # One key per setup per 5-min bar: it is scored once and tried once
+        sigs = []
+        for sig in R.merge_signals(raw):
+            sig.extra["key"] = (f"{sig.symbol}|{'+'.join([sig.setup, *sig.extra.get('also', [])])}|{sig.direction}|"
+                                f"{self.bars[sig.symbol].index[-1].isoformat()}")
+            sigs.append(sig)
+        # Setup scoreboard: every new setup is recorded, whatever happens to it next
+        scored = st.setdefault("scored", [])
+        board = {}
+        for sig in sigs:
+            if sig.extra["key"] not in scored:
+                scored.append(sig.extra["key"])
+                rec = R.setup_record(sig, self.bars[sig.symbol], now)
+                if rec:
+                    board[sig.extra["key"]] = rec
+        why = R.entry_block(st, now, equity, self.deposits(), bool(self.position()), S.FOMC_DAYS,
+                            getattr(self, "close_today", None))
+        try:
+            todo = [] if why else [s for s in sigs if s.extra["key"] not in st.get("seen", [])]
+            for sig in todo:
+                st.setdefault("seen", []).append(sig.extra["key"])
+            self.save()
+            if todo and not C.DRY_RUN and self._held_options():
+                self._reconcile()   # Alpaca holds an option the memory lost: take it back instead of buying another
+                why = "Alpaca holds an option the memory did not know about"
+                todo = []
+            rel = {s.symbol: R.rel_volume(self.bars.get(s.symbol)) or 0.0 for s in todo}
+            todo = R.rank_signals(todo, plan.get("bias"), rel)
+            for i, sig in enumerate(todo):
+                rec = board.get(sig.extra["key"])
+                store.event("setup", f"{sig.symbol} {'+'.join([sig.setup, *sig.extra.get('also', [])])} {sig.direction}")
+                if not R.spy_agrees(spy, sig.direction) and not R.loose_on(st, now.date()):
+                    store.event("skip:spy", f"{sig.symbol} {sig.setup} {sig.direction}: SPY disagrees")
+                    if rec:
+                        rec["fate"] = "SPY against it"
+                    continue
+                self.skip_why = "skipped"
+                if self.try_trade(sig, now, acct, equity, earn):
+                    if rec:
+                        rec["fate"] = "traded"
+                    for later in todo[i + 1:]:
+                        if board.get(later.extra["key"]):
+                            board[later.extra["key"]]["fate"] = "another setup traded"
+                    return None
+                if rec:
+                    rec["fate"] = self.skip_why
+            return why
+        finally:
+            for rec in board.values():
+                if rec["fate"] is None:
+                    rec["fate"] = "blocked" if why else "skipped"
+                    if why:
+                        rec["why"] = why[:80]
+            if board:
+                store.put("board_open", (store.get("board_open") or []) + list(board.values()))
 
     def try_trade(self, sig: R.Signal, now: datetime, acct, equity: float, earn: dict) -> bool:
         df = self.bars[sig.symbol]
@@ -511,13 +560,19 @@ class Runner:
         e = earn.get(sig.symbol)
         cands = data.candidates(self.client, sig.symbol, sig.direction, spot, today)
         full_budget = R.budget_for("full", equity, cash)
+        loose = R.loose_on(self.st, today)
         pick, reasons = R.pick_contract(cands, sig.symbol, today, date.fromisoformat(e) if e else None,
-                                        R.budget_for("standard", equity, cash), getattr(self, "next_day", None))
+                                        R.budget_for("standard", equity, cash), getattr(self, "next_day", None),
+                                        loose=loose)
         if not pick:
             store.event("skip:contract", f"{sig.symbol} {sig.setup} {sig.direction}: no contract passed ({reasons})")
+            self.skip_why = "no good contract"
             return False
         review = None
+        rv = R.realized_vol(self.daily.get(sig.symbol, []))
         if S.USE_CLAUDE:
+            board = store.get("board_results") or []
+            mine = [t for t in store.closed_trades() if (t.get("setup") or "").split("+")[0] == sig.setup]
             review = brain.review({
                 "setup": sig.setup, "also": sig.extra.get("also", []), "direction": sig.direction, "symbol": sig.symbol,
                 "why": sig.note, "underlying_last_12_bars_5min": df.tail(12).round(2).reset_index().astype(str).values.tolist(),
@@ -527,15 +582,27 @@ class Runner:
                 "game_plan": (store.get("prep") or {}).get("plan"),
                 "contract": {k: pick[k] for k in ("symbol", "expiry", "strike", "delta", "bid", "ask", "oi")},
                 "account_equity": round(equity, 2), "time_new_york": now.strftime("%H:%M"),
-                "recent_trades": store.closed_trades()[-5:]})
+                "recent_trades": store.closed_trades()[-5:],
+                "rel_volume_last_bar": R.rel_volume(df),
+                "option_iv": pick.get("iv"), "realized_vol_20d": rv, "iv_vs_realized": R.iv_ratio(pick.get("iv"), rv),
+                "days_to_expiry": (pick["expiry"] - today).days,
+                "setup_scoreboard": {"this_setup_and_direction": R.scoreboard_stats(board, sig.setup, sig.direction),
+                                     "this_symbol": R.scoreboard_stats(board, symbol=sig.symbol)},
+                "my_trades_with_this_setup": {"n": len(mine), "wins": sum(t["pnl"] > 0 for t in mine),
+                                              "net": round(sum(t["pnl"] for t in mine), 2)},
+                "recent_lessons": self.recent_lessons()})
         if review is None:
             if sig.setup == "news" and not sig.extra.get("also"):
                 store.event("skip:claude", f"{sig.symbol} news setup: Claude unavailable")
+                self.skip_why = "Claude unavailable (news setup)"
                 return False
             review = {"take": True, "grade": "A", "reason": "rules only (Claude unavailable)"}
+        if not review["take"] and loose and review.get("grade") == "B":
+            review = {**review, "take": True, "reason": f"less picky day: took a B. {review.get('reason', '')}"}
         if not review["take"]:
             store.event("skip:claude", f"{sig.symbol} {sig.setup} {sig.direction}: Claude {review['grade']}: {review['reason']}")
             self.add_ghost(sig, pick, review)
+            self.skip_why = "Claude said no"
             return False
         if not C.DRY_RUN:
             try:
@@ -545,17 +612,19 @@ class Runner:
             if b2 > 0 and a2 > 0:
                 pick = {**pick, "bid": b2, "ask": a2}
             bad = R.contract_problems(pick, sig.symbol, today, date.fromisoformat(e) if e else None,
-                                      getattr(self, "next_day", None))
+                                      getattr(self, "next_day", None), loose=loose)
             late = R.entry_block(self.st, now_et(), equity, self.deposits(), bool(self.position()), S.FOMC_DAYS,
                                  getattr(self, "close_today", None))
             if bad or late:
                 store.event("skip:contract", f"{pick['symbol']}: after Claude's review: {late or bad}")
+                self.skip_why = "changed during Claude's review"
                 return False
         tier, tier_why = R.choose_tier(sig, review["grade"], True, self.st, R.iso_week(today))
         budget = full_budget if tier == "full" else R.budget_for("standard", equity, cash)
         qty = R.contracts_for(budget, pick["ask"])
         if qty < 1:
             store.event("skip:size", f"{pick['symbol']}: one contract costs more than the {tier} budget")
+            self.skip_why = "too expensive"
             return False
         try:
             shadow = R.shadow_filters(sig, now, df, self.daily.get(sig.symbol, []), self.bars.get("SPY"))
@@ -563,32 +632,59 @@ class Runner:
             B.log.info("[1k] shadow filters failed: %s", e)
             shadow = {}
         shadow["old_contract_rules"] = bool(R.contract_problems(pick, sig.symbol, today, None, None, strict=True))
+        shadow["loose_mode"] = loose and (bool(R.contract_problems(pick, sig.symbol, today, None, None))
+                                          or not R.spy_agrees(self.bars["SPY"], sig.direction)
+                                          or review.get("grade") == "B")
+        if sig.symbol not in S.ETFS:
+            shadow["later_expiry"] = (pick["expiry"] - today).days > S.MAX_DTE
+        ratio = R.iv_ratio(pick.get("iv"), rv)
+        if ratio is not None:
+            shadow["pricey_option"] = ratio >= S.PRICEY_IV_RATIO
         try:
             context = R.trade_context(sig, now, df, self.daily.get(sig.symbol, []), self.bars.get("SPY"))
         except Exception as e:
             B.log.info("[1k] trade context failed: %s", e)
             context = {}
-        filled, px = trader.buy(self.client, pick["symbol"], sig.symbol, qty, pick["bid"], pick["ask"])
+        if ratio is not None:
+            context.update(iv=pick.get("iv"), rv20=rv, iv_ratio=ratio)
+        setup = "+".join([sig.setup, *sig.extra.get("also", [])])
+        if not self._buy_and_track(pick, sig.symbol, sig.direction, setup, tier, qty, equity, review, sig.level,
+                                   shadow, context):
+            self.skip_why = "not filled"
+            return False
+        title, body = R.buy_alert(pick["symbol"], self.position()["qty"], self.position()["entry"], self.position()["stop"],
+                                  R.stop_pct(tier), S.TP1, S.TP2, setup, sig.note, review["grade"],
+                                  review.get("win_prob"), review["reason"], tier,
+                                  tier_why if tier == "standard" and review["grade"] == "A+" else "")
+        self.notify(body, "BUY", title=title, tags="green_circle")
+        return True
+
+    def _buy_and_track(self, pick: dict, root: str, direction: str, setup: str, tier: str, qty: int, equity: float,
+                       review: dict, level, shadow: dict, context: dict) -> bool:
+        """Buy, place the resting stop, and remember the trade. Shared by the bot's own setups and your picks,
+        so both get exactly the same stop, take-profits, trailing and time exits."""
+        filled, px = trader.buy(self.client, pick["symbol"], root, qty, pick["bid"], pick["ask"])
         if not filled:
             store.event("skip:fill", f"{pick['symbol']} not filled within 60 s")
             return False
         stop = round(px * (1 - R.stop_pct(tier)), 2)
-        stop_id = trader.place_stop(self.client, pick["symbol"], sig.symbol, filled, stop)
+        stop_id = trader.place_stop(self.client, pick["symbol"], root, filled, stop)
         cost = px * filled * 100
         opened = datetime.now(timezone.utc).isoformat(timespec="seconds")
         fc = R.fill_cost("buy", pick["bid"], pick["ask"], px)
         tid = store.open_trade(opened=opened, symbol=pick["symbol"],
-                               underlying=sig.symbol, setup="+".join([sig.setup, *sig.extra.get("also", [])]),
-                               direction=sig.direction, tier=tier, qty=filled, entry=px, cost=cost,
+                               underlying=root, setup=setup,
+                               direction=direction, tier=tier, qty=filled, entry=px, cost=cost,
                                equity_before=equity, claude=json.dumps(review), feed=S.OPTION_FEED,
                                entry_bid=pick["bid"], entry_ask=pick["ask"], entry_slip=fc["slip"],
                                entry_slip_pct=fc["slip_pct"], entry_spread_pct=fc["spread_pct"],
                                shadow=json.dumps(shadow), context=json.dumps(context))
-        self.set_position({"trade_id": tid, "symbol": pick["symbol"], "root": sig.symbol, "direction": sig.direction,
-                           "setup": sig.setup, "tier": tier, "qty": filled, "qty_open": filled, "entry": px, "stop": stop,
-                           "stop_id": stop_id, "tp1_done": False, "high": px, "low": px, "level": sig.level,
+        self.set_position({"trade_id": tid, "symbol": pick["symbol"], "root": root, "direction": direction,
+                           "setup": setup, "tier": tier, "qty": filled, "qty_open": filled, "entry": px, "stop": stop,
+                           "stop_id": stop_id, "tp1_done": False, "high": px, "low": px, "level": level,
                            "expiry": pick["expiry"].isoformat(), "cost": cost, "realized": 0.0, "opened": opened})
         st = self.st
+        today = now_et().date()
         st["trades_day"] = st.get("trades_day", 0) + 1
         st["trades_week"] = st.get("trades_week", 0) + 1
         if tier == "full":
@@ -596,12 +692,56 @@ class Runner:
             st["full_count"] = (st.get("full_count", 0) if st.get("full_week") == wk else 0) + 1
             st["full_week"] = wk
         self.save()
-        title, body = R.buy_alert(pick["symbol"], filled, px, stop, R.stop_pct(tier), S.TP1, S.TP2,
-                                  "+".join([sig.setup, *sig.extra.get("also", [])]), sig.note, review["grade"],
-                                  review.get("win_prob"), review["reason"], tier,
-                                  tier_why if tier == "standard" and review["grade"] == "A+" else "")
-        self.notify(body, "BUY", title=title, tags="green_circle")
         return True
+
+    # ---------- your own pick ("buy" from the phone or the dashboard) ----------
+    def manual_buy(self, text: str):
+        """Buy the option you named, with the normal size (50%), stop, take-profits, trailing and time exits.
+        Claude does not grade it and the bot's contract filters do not apply, but every account limit does
+        (kill floor, one trade at a time, daily/weekly loss and trade caps, hours)."""
+        now = now_et()
+        today = now.date()
+
+        def no(why):
+            store.event("manual:refused", f"{text[:80]}: {why}")
+            self.notify(f"Not bought: {why}.", "Your pick", title="Your pick: not bought", tags="no_entry")
+
+        occ, cap, problem = R.parse_buy(text, today, S.CONTROL_PIN)
+        if problem:
+            return no(problem)
+        info = R.parse_occ(occ)
+        acct = self.account()
+        equity, cash = float(acct.equity), float(acct.cash)
+        self.roll(now, equity)
+        why = R.manual_block(self.st, now, equity, self.deposits(), bool(self.position()), S.FOMC_DAYS,
+                             getattr(self, "close_today", None))
+        if not why and not C.DRY_RUN and self._held_options():
+            why = "Alpaca already holds an option for this bot"
+        if why:
+            return no(why)
+        try:
+            bid, ask, _ = data.option_quote(occ)
+        except Exception as e:
+            return no(f"could not get a price for {R.contract_label(occ)} ({type(e).__name__}); check the strike and date")
+        budget = R.budget_for("standard", equity, cash)
+        bad = R.manual_problems(info, bid, ask, today, getattr(self, "next_day", None), budget)
+        if bad:
+            return no("; ".join(bad))
+        qty = R.contracts_for(budget, ask)
+        if cap:
+            qty = min(qty, cap)
+        roots = store.get("manual_roots") or []
+        if info["root"] not in roots:
+            store.put("manual_roots", (roots + [info["root"]])[-20:])
+        review = {"take": True, "grade": "manual", "reason": "your pick"}
+        pick = {"symbol": occ, "bid": bid, "ask": ask, "expiry": info["expiry"]}
+        if not self._buy_and_track(pick, info["root"], info["direction"], "manual", "standard", qty, equity, review,
+                                   None, {}, {}):
+            return no("the order did not fill within 60 seconds (nothing was bought)")
+        p = self.position()
+        title, body = R.buy_alert(occ, p["qty"], p["entry"], p["stop"], R.stop_pct("standard"), S.TP1, S.TP2,
+                                  "manual", "you picked this option", "manual", None, "your pick", "standard", "")
+        self.notify(body, "BUY", title=title, tags="green_circle")
 
     # ---------- trades Claude said no to, followed on paper ----------
     def add_ghost(self, sig, pick: dict, review: dict):
@@ -658,6 +798,70 @@ class Runner:
             store.put(key, keep)
             store.put(out_key, done[-500:])
 
+    # ---------- setup scoreboard ----------
+    def track_setups(self, final: bool = False):
+        """Once a minute: score open setups with the latest bars. final=True (after the close) closes
+        every open one with what is known. A setup from an earlier day is closed as it stands."""
+        if not final and time.time() - getattr(self, "_board_t", 0) < 60:
+            return
+        self._board_t = time.time()
+        recs = store.get("board_open") or []
+        if not recs:
+            return
+        today = now_et().date().isoformat()
+        keep, done = [], []
+        for rec in recs:
+            stale = rec.get("day") != today
+            rec, fin = R.setup_update(rec, None if stale else self.bars.get(rec["sym"]), final or stale)
+            (done if fin else keep).append(rec)
+        store.put("board_open", keep)
+        if done:
+            store.put("board_results", ((store.get("board_results") or []) + done)[-S.SCOREBOARD_KEEP:])
+
+    # ---------- Claude's after-close review ----------
+    def recent_lessons(self, days: int = 3) -> list:
+        return [{k: x.get(k) for k in ("day", "lessons", "watch_tomorrow")} for x in (store.get("lessons") or [])[-days:]]
+
+    def daily_review(self, now: datetime):
+        """Once a day after the close: Claude reads the day and writes 3 lessons, kept for the next game plan
+        and trade reviews, and sent to the phone. Text only: it changes no rule, limit or order."""
+        today = now.date().isoformat()
+        if self.st.get("review_day") == today or self.st.get("summary_day") != today:
+            return
+        self.st["review_day"] = today
+        self.save()
+        try:
+            self.track_setups(final=True)
+        except Exception as e:
+            B.log.info("[1k] scoring today's setups failed: %s", e)
+        board = [r for r in (store.get("board_results") or []) if r.get("day") == today]
+        trades = [t for t in store.closed_trades() if (t.get("closed") or "") and
+                  datetime.fromisoformat(t["closed"]).astimezone(ET).date().isoformat() == today]
+        if not S.USE_CLAUDE or not (board or trades):
+            return
+        keys = ("sym", "setup", "dir", "time", "fate", "m30", "m60", "close", "best", "worst")
+        day0 = now.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc).isoformat()
+        payload = {"day": today,
+                   "trades": [{k: t.get(k) for k in ("symbol", "setup", "direction", "entry", "exit", "pnl", "kind",
+                                                     "reason", "claude", "mfe", "mae")} for t in trades],
+                   "setups": [{k: r.get(k) for k in keys} for r in board][-120:],
+                   "setup_scoreboard_today": R.scoreboard_report(board, min_n=3),
+                   "setup_scoreboard_all_time": R.scoreboard_report(store.get("board_results") or []),
+                   "trades_you_said_no_to": [g for g in (store.get("ghost_results") or []) if (g.get("opened") or "") >= day0],
+                   "funnel": R.funnel_report(store.events_since(day0)),
+                   "record": scorecard_line(R.scorecard(store.closed_trades(), S.REAL_COST_PER_CONTRACT)),
+                   "your_earlier_lessons": self.recent_lessons()}
+        out = brain.lessons(payload)
+        if not out:
+            return
+        hist = (store.get("lessons") or []) + [{"day": today, **out}]
+        store.put("lessons", hist[-20:])
+        store.event("lessons", json.dumps(out)[:1900])
+        body = out.get("summary", "") + "\n" + "\n".join(f"{i}. {x}" for i, x in enumerate(out.get("lessons", []), 1))
+        if out.get("watch_tomorrow"):
+            body += "\nTomorrow: " + out["watch_tomorrow"]
+        B.notify(body, "Claude's notes", "low", "memo")
+
     # ---------- news ----------
     def news(self, now: datetime):
         """Score fresh watchlist headlines with Claude every 5 minutes, 09:00-14:30 New York."""
@@ -695,6 +899,8 @@ class Runner:
             flags.append(f"no new trades until {st['pause_until']}")
         if not st.get("full_enabled", S.FULL_PORT_ENABLED):
             flags.append("full port off")
+        if R.loose_on(st, now_et().date()):
+            flags.append("less picky today")
         if flags:
             lines.append("Note: " + ", ".join(flags))
         trades = store.closed_trades()
@@ -766,12 +972,20 @@ class Runner:
                 self.track_ghosts(now, next_day)
             except Exception as e:
                 B.log.info("[1k] paper-tracking rejected trades failed: %s", e)
+            try:
+                self.track_setups()
+            except Exception as e:
+                B.log.info("[1k] setup scoreboard failed: %s", e)
         try:
             self.prep(now)
         except Exception as e:
             B.log.warning("[1k] morning prep failed: %s", e)
         if not clock.is_open:
             self.daily_summary(now)
+            try:
+                self.daily_review(now)
+            except Exception as e:
+                B.log.warning("[1k] after-close review failed: %s", e)
             return
         if not self.daily:
             try:
@@ -893,10 +1107,16 @@ def research_lines(trades: list) -> str:
     results by market condition."""
     out = [R.runner_report(store.get("runner_results") or []), R.hold_report(store.get("hold_results") or []),
            R.excursion_report(trades)]
+    out.append(board_lines())
     ctx = R.context_report(trades, S.REAL_COST_PER_CONTRACT)
     if ctx:
         out.append("By market condition:\n" + "\n".join(ctx))
     return "\n".join(x for x in out if x)
+
+
+def board_lines() -> str:
+    rows = R.scoreboard_report(store.get("board_results") or [])
+    return ("Setup scoreboard (the stock's move the setup's way):\n" + "\n".join(rows)) if rows else ""
 
 
 def scorecard_line(card: dict) -> str:

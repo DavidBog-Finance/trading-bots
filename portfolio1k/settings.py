@@ -18,11 +18,20 @@ def _l(name, default):
     return [s.strip().upper() for s in v.split(",") if s.strip()]
 
 
-WATCHLIST = _l("WATCHLIST", "SPY,QQQ,IWM,AAPL,MSFT,NVDA,AMZN,META,GOOGL,TSLA,AMD,AVGO")
+# 2026-12-01: MSFT, META and AVGO swapped for PLTR, NFLX and HOOD. On 11/30 the old three failed the contract
+# filters on both sides after the loosening (median spreads 8-17% of mid, open interest under 60), so their setups
+# could never become trades; the new three had the tightest chains of a 10-name bench probe. The scorecard button
+# keeps probing the dropped names (P1K_PROBE_SYMBOLS) so they can come back.
+WATCHLIST = _l("WATCHLIST", "SPY,QQQ,IWM,AAPL,NVDA,AMZN,GOOGL,TSLA,AMD,PLTR,NFLX,HOOD")
 ETFS = {"SPY", "QQQ", "IWM"}             # no earnings; tight $0.03 spread rule
 
 # Contract filters ("What to trade")
 MIN_DTE, MAX_DTE = int(_f("MIN_DTE", 2)), int(_f("MAX_DTE", 7))
+# Single stocks may also use next week's options (added 2026-12-01). Their weekly options expire on Fridays only,
+# so with a 7-day limit a Thursday had no usable expiry at all, and this week's chain is often too wide on the
+# free feed. The picker still prefers the nearest passing expiry; trades that needed the later one are flagged
+# ("later_expiry" filter test). ETFs have daily expiries and keep MAX_DTE.
+MAX_DTE_STOCK = int(_f("MAX_DTE_STOCK", 14))
 MIN_DELTA, MAX_DELTA = _f("MIN_DELTA", 0.40), _f("MAX_DELTA", 0.55)
 MAX_SPREAD_PCT = _f("MAX_SPREAD_PCT", 0.05)
 MAX_SPREAD_ETF = _f("MAX_SPREAD_ETF", 0.03)
@@ -37,6 +46,18 @@ MIN_VOLUME = _f("MIN_VOLUME", 500)
 OI_FLOOR = _f("OI_FLOOR", 100)
 LIQUID_VOLUME = _f("LIQUID_VOLUME", 1000)
 MAX_SPREAD_ETF_PCT = _f("MAX_SPREAD_ETF_PCT", 0.02)
+
+# "Less picky today" (phone command `loose`, dashboard button; ends at the close or with `strict`). Still waits
+# for a real setup and keeps every risk limit, size, stop and exit; only these filters relax:
+#   contracts: delta 0.30-0.65, spread up to 10% of the mid (ETFs 4%), open interest 100+ (or 25+ with 200+ traded
+#   today), volume 100+; SPY moving the other way no longer blocks; a Claude grade B is taken instead of skipped.
+LOOSE_MIN_DELTA, LOOSE_MAX_DELTA = _f("LOOSE_MIN_DELTA", 0.30), _f("LOOSE_MAX_DELTA", 0.65)
+LOOSE_MAX_SPREAD_PCT, LOOSE_MAX_SPREAD_ETF_PCT = _f("LOOSE_MAX_SPREAD_PCT", 0.10), _f("LOOSE_MAX_SPREAD_ETF_PCT", 0.04)
+LOOSE_MIN_OI, LOOSE_OI_FLOOR, LOOSE_LIQUID_VOLUME = _f("LOOSE_MIN_OI", 100), _f("LOOSE_OI_FLOOR", 25), _f("LOOSE_LIQUID_VOLUME", 200)
+LOOSE_MIN_VOLUME = _f("LOOSE_MIN_VOLUME", 100)
+# "Trade this option" (phone command `buy <contract>`, dashboard form): your pick, same size, stop and exits.
+MANUAL_MAX_SPREAD_PCT = _f("MANUAL_MAX_SPREAD_PCT", 0.25)   # refuse only a plainly broken quote
+MANUAL_MAX_DTE = int(_f("MANUAL_MAX_DTE", 60))
 
 # Sizing
 STANDARD_PCT, FULL_PCT = _f("STANDARD_PCT", 0.50), _f("FULL_PCT", 1.00)
@@ -93,6 +114,13 @@ MARKET_HOLIDAYS = set(_l("MARKET_HOLIDAYS",
                          "2027-06-18,2027-07-05,2027-09-06,2027-11-25,2027-12-24"))
 
 USE_CLAUDE = _b("USE_CLAUDE", True)
+
+# "Option too pricey" test (log only): the option's implied volatility vs the stock's last 20 days of real moves.
+PRICEY_IV_RATIO = _f("PRICEY_IV_RATIO", 1.5)
+# Setup scoreboard: every setup is scored on the stock 30 and 60 minutes later and at the close.
+SCOREBOARD_KEEP = int(_f("SCOREBOARD_KEEP", 4000))
+# Password for the phone dashboard (GitHub secret DASHBOARD_PASSWORD). The page is encrypted with it.
+DASHBOARD_PASSWORD = (os.getenv("DASHBOARD_PASSWORD", "") or "").strip()
 
 # Option quotes: "indicative" is Alpaca's free feed (delayed trades, slightly altered quotes); "opra" needs
 # the $99/month plan and a signed agreement. Named explicitly because Alpaca changed the default on 2026-11-10.

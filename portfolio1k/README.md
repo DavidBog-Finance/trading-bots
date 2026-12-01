@@ -1,6 +1,7 @@
 # Portfolio 1k: options-only day-trading agent
 
-Buys 2-7 day calls or puts on SPY, QQQ, IWM and 9 mega caps when one of three setups fires
+Buys 2-7 day calls or puts (single stocks: up to 14 days) on SPY, QQQ, IWM and 9 big, heavily traded stocks
+(AAPL, NVDA, AMZN, GOOGL, TSLA, AMD, PLTR, NFLX, HOOD) when one of three setups fires
 (opening-range breakout, trend pullback, strong news) and Claude agrees. One trade at a time,
 a stop resting at Alpaca from the moment it fills, take profits at +40% (half) and +80%,
 a setup stop, a 3:45 pm New York time stop, and nothing held into expiry or earnings.
@@ -139,3 +140,57 @@ starts and pings `/fail` if the run fails, so healthchecks.io can warn you when 
   days (same stop, targets, trailing and expiry rules; gaps through the stop count at the gap price). The
   Friday scorecard compares selling at 3:45, holding 1 more day, and holding up to 3 days. The hold bar
   (`P1K_HOLD_GAIN`, +20%) only changes once this shows holding wins over 15-20 trades.
+
+## Upgrades added 2026-12-01
+
+- **Setup scoreboard (log only):** every setup that fires, traded or not, is scored on the STOCK: how far it
+  moved the setup's way 30 minutes and 1 hour later and by the close, plus its best and worst point, and what
+  happened to the setup (traded, no good contract, Claude said no, SPY against it, blocked). That is 30-90
+  data points a day instead of one trade, so it shows which setups, names and times work within weeks. The
+  scorecard button and the Friday scorecard print it.
+- **Claude's notes after the close:** Claude reads the day (trades, skipped setups, the scoreboard, trades it
+  said no to) and writes 3 short lessons, sent to your phone as "Claude's notes". The next morning's game plan
+  and every trade review see the latest lessons. Text only: Claude still never places orders or changes limits.
+- **More facts for Claude's grade:** today's volume on the last bar vs normal, the option's implied volatility
+  vs the stock's last 20 days of real moves, days to expiry, the scoreboard for this setup and this name, and
+  the bot's own record with this setup.
+- **Best setup first:** when several setups fire in the same 5 minutes they are tried in this order: two
+  setups agreeing, then the morning plan's bias (a setup against it goes last), then news, opening range,
+  pullback, then the busier stock.
+- **Next week's options for single stocks:** single-stock weeklies expire on Fridays only, so with a 7-day limit
+  Thursdays had no usable contract, and this week's chain is often too wide. Single stocks may now use 8-14 day
+  options when this week's fail (`P1K_MAX_DTE_STOCK`, 14). The nearest passing expiry still wins. Such trades
+  are flagged as the `later_expiry` filter test.
+- **Option too pricey test (log only):** `pricey_option` flags a trade whose option's implied volatility is
+  1.5x+ the stock's real moves (`P1K_PRICEY_IV_RATIO`). Nothing is blocked.
+- **Phone dashboard:** add the GitHub secret `DASHBOARD_PASSWORD` (12+ characters) and set Settings > Pages > Source
+  to "GitHub Actions". After each trading run (and the scorecard button) the workflow publishes
+  https://davidbog-finance.github.io/trading-bots/ . The repo is public, so the page is encrypted with your password;
+  without it the page is a password box and scrambled data. Tabs: Overview (account, equity curve, open trade,
+  live alerts from your ntfy topic, go-live checklist, today's setups-to-trades, limits, Claude's latest notes),
+  Trades, Setups (scoreboard by setup, direction, time, outcome and symbol), Claude (game plan, grade record,
+  notes), Tests (filter tests, paper tests, recent activity) and Controls. Controls has two sets of buttons:
+  phone commands (status, pause, resume, sell open trade, kill) sent to the running bot through CONTROL_TOPIC with
+  your PIN, and GitHub buttons (start a trading run, refresh the page, status, sell, kill) that need a fine-grained
+  GitHub token with only "Actions: read and write" on this repo, pasted once and kept only in your phone's browser.
+  On your computer: `DASHBOARD_PASSWORD=... python -m portfolio1k dashboard --out site`.
+- **Watchlist swap:** MSFT, META and AVGO are out, PLTR, NFLX and HOOD are in. The old three failed the contract
+  filters on both sides even after the Nov 30 loosening (median spread 8-17% of the mid, open interest under 60),
+  so their setups could never become trades. The scorecard button keeps probing a bench of names, the dropped
+  three included (`P1K_PROBE_SYMBOLS`), so the watchlist can follow how option chains actually pass the filters.
+- **"Less picky today" (phone `loose 1k <PIN>`, dashboard button; `strict 1k <PIN>` goes back):** for the rest of
+  that day the bot still waits for a real setup and keeps every limit, size, stop and exit, but accepts option
+  delta 0.30-0.65, spreads up to 10% of the mid (ETFs 4%), open interest 100+ (or 25+ with 200+ traded today),
+  volume 100+, SPY moving the other way, and a Claude grade B (`P1K_LOOSE_*`). It never forces a trade. Trades it
+  takes only because of it are flagged as the `loose_mode` filter test, so you can see if they pay.
+- **"Trade a specific option" (phone `buy NVDA 142P 12/5 1k <PIN>`, add `qty 2` to cap contracts; dashboard form):**
+  the running bot buys your pick at a limit near the ask with the normal 50% size and then manages it with exactly
+  the same stop, take-profits, trailing stop and end-of-day exits as its own trades. Claude does not grade it and
+  the bot's contract filters do not apply; it only refuses a broken quote (spread over 25%, `P1K_MANUAL_MAX_SPREAD_PCT`),
+  an option expiring by the next trading day or more than 60 days out, or one contract costing more than the budget.
+  Every account limit still applies (kill floor, one trade at a time, daily/weekly loss and trade caps), and it buys
+  from 09:35 until 45 minutes before the close. Any ticker works, also off the watchlist. It shows as setup "Your pick".
+- **Home-screen app:** the published page now has an app icon and manifest. On iPhone: open the page in Safari,
+  Share > Add to Home Screen. It then opens full screen from its own icon, like an app; tick "Remember on this
+  phone" once so it opens without the password. (A home-screen app keeps its own storage, so paste the GitHub key
+  once more inside it.)

@@ -3,7 +3,9 @@
   2. Trade review: when a setup fires, Claude sees the setup, the chart numbers, SPY, news and the
      picked contract, and answers take/skip plus a grade (A+ / A / B). Code decides size from the grade
      and the full-port rules. If Claude is unavailable, setups 1 and 2 still trade at standard size.
-  3. News scoring (news.py) feeds setup 3."""
+  3. News scoring (news.py) feeds setup 3.
+  4. After the close: reviews the day (trades, skipped setups, the setup scoreboard) and writes 3 short
+     lessons. The next game plan and trade reviews see the latest lessons. Text only: it changes no rule."""
 import json
 
 import broker as B
@@ -15,7 +17,9 @@ PLAN_SYSTEM = """You are the pre-market analyst for a small options day-trading 
 calls or puts on this watchlist only. You are given overnight and recent headlines with scores.
 Write a short game plan: what matters today, which names have a clear bias and why, and any risk
 (scheduled macro events, earnings, big gaps) that should make the trader more careful.
-Be concrete and brief. Do not invent facts not in the input."""
+Be concrete and brief. Do not invent facts not in the input.
+recent_lessons are notes you wrote after recent closes about what worked and what didn't; use them as
+context, not as rules."""
 
 PLAN_SCHEMA = {"type": "object", "additionalProperties": False, "required": ["summary", "bias", "avoid"],
                "properties": {
@@ -40,7 +44,11 @@ take=false for B or anything you would not put real money on. Be strict: skippin
 bad trades are not. reason: at most 30 words, written for the account owner.
 win_prob: your honest probability (0-1) that this trade ends with a profit under the code's exit rules
 (stop -30%, half off at +40%, rest at +80% or the trailing/time exits). It is scored against outcomes,
-so do not round toward 0.5 or 1 - be calibrated."""
+so do not round toward 0.5 or 1 - be calibrated.
+Extra facts you may get: rel_volume_last_bar (1.0 = a normal bar for today), option_iv vs realized_vol_20d
+(iv_vs_realized well above 1 means the option is expensive and needs a bigger move), setup_scoreboard (how far
+the stock moved the setup's way 1 hour after this kind of setup fired, across all recent setups),
+my_trades_with_this_setup, and recent_lessons you wrote after earlier closes. Small samples are noise."""
 
 REVIEW_SCHEMA = {"type": "object", "additionalProperties": False, "required": ["take", "grade", "reason", "win_prob"],
                  "properties": {"take": {"type": "boolean"},
@@ -63,13 +71,38 @@ def available() -> str | None:
     return CC.available()
 
 
-def game_plan(watchlist: list, earnings: dict) -> dict | None:
+def game_plan(watchlist: list, earnings: dict, recent_lessons: list | None = None) -> dict | None:
     news = [r for r in global_state.recent_scores(hours=18) if r["symbol"] in watchlist][:60]
     try:
         return ask("p1k_plan", PLAN_SYSTEM, {"watchlist": watchlist, "earnings_next_10_days": earnings,
-                                             "headlines": news}, PLAN_SCHEMA)
+                                             "headlines": news, "recent_lessons": recent_lessons or []}, PLAN_SCHEMA)
     except Exception as e:  # any Claude failure (limit, timeout, bad JSON, outage): carry on without it
         B.log.warning("[1k] no game plan today: %s", e)
+        return None
+
+
+LESSONS_SYSTEM = """You are the after-hours coach of a small options day-trading bot. The code's rules decide
+entries, size and exits; you never change them. Read today's numbers: trades and how they ended, setups that
+fired and what happened to them (skipped by contract filters, by you, by SPY, or traded), the setup scoreboard
+(how far the stock moved the setup's way 1 hour later and by the close), and trades you said no to, followed on
+paper. Write exactly 3 short lessons (at most 25 words each) that should change how you grade setups tomorrow,
+each backed by a number from the input. Say plainly when the sample is too small to mean anything.
+watch_tomorrow: one sentence. Do not invent facts not in the input."""
+
+LESSONS_SCHEMA = {"type": "object", "additionalProperties": False, "required": ["summary", "lessons", "watch_tomorrow"],
+                  "properties": {"summary": {"type": "string", "description": "the day in at most 40 words"},
+                                 "lessons": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 3},
+                                 "watch_tomorrow": {"type": "string"}}}
+
+
+def lessons(payload: dict) -> dict | None:
+    """The after-close review. None if Claude is unavailable or fails (nothing else depends on it)."""
+    if not CC.allow("material"):
+        return None
+    try:
+        return ask("p1k_lessons", LESSONS_SYSTEM, payload, LESSONS_SCHEMA)
+    except Exception as e:  # any Claude failure: skip today's notes
+        B.log.warning("[1k] no lessons today: %s", e)
         return None
 
 

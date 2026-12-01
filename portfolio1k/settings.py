@@ -18,7 +18,11 @@ def _l(name, default):
     return [s.strip().upper() for s in v.split(",") if s.strip()]
 
 
-WATCHLIST = _l("WATCHLIST", "SPY,QQQ,IWM,AAPL,MSFT,NVDA,AMZN,META,GOOGL,TSLA,AMD,AVGO")
+# 2026-12-01: MSFT, META and AVGO swapped for PLTR, NFLX and HOOD. On 11/30 the old three failed the contract
+# filters on both sides after the loosening (median spreads 8-17% of mid, open interest under 60), so their setups
+# could never become trades; the new three had the tightest chains of a 10-name bench probe. The scorecard button
+# keeps probing the dropped names (P1K_PROBE_SYMBOLS) so they can come back.
+WATCHLIST = _l("WATCHLIST", "SPY,QQQ,IWM,AAPL,NVDA,AMZN,GOOGL,TSLA,AMD,PLTR,NFLX,HOOD")
 ETFS = {"SPY", "QQQ", "IWM"}             # no earnings; tight $0.03 spread rule
 
 # Contract filters ("What to trade")

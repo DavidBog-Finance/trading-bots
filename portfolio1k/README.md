@@ -1,6 +1,7 @@
 # Portfolio 1k: options-only day-trading agent
 
-Buys 2-7 day calls or puts on SPY, QQQ, IWM and 9 mega caps when one of three setups fires
+Buys 2-7 day calls or puts (single stocks: up to 14 days) on SPY, QQQ, IWM and 9 big, heavily traded stocks
+(AAPL, NVDA, AMZN, GOOGL, TSLA, AMD, PLTR, NFLX, HOOD) when one of three setups fires
 (opening-range breakout, trend pullback, strong news) and Claude agrees. One trade at a time,
 a stop resting at Alpaca from the moment it fills, take profits at +40% (half) and +80%,
 a setup stop, a 3:45 pm New York time stop, and nothing held into expiry or earnings.
@@ -139,3 +140,35 @@ starts and pings `/fail` if the run fails, so healthchecks.io can warn you when 
   days (same stop, targets, trailing and expiry rules; gaps through the stop count at the gap price). The
   Friday scorecard compares selling at 3:45, holding 1 more day, and holding up to 3 days. The hold bar
   (`P1K_HOLD_GAIN`, +20%) only changes once this shows holding wins over 15-20 trades.
+
+## Upgrades added 2026-12-01
+
+- **Setup scoreboard (log only):** every setup that fires, traded or not, is scored on the STOCK: how far it
+  moved the setup's way 30 minutes and 1 hour later and by the close, plus its best and worst point, and what
+  happened to the setup (traded, no good contract, Claude said no, SPY against it, blocked). That is 30-90
+  data points a day instead of one trade, so it shows which setups, names and times work within weeks. The
+  scorecard button and the Friday scorecard print it.
+- **Claude's notes after the close:** Claude reads the day (trades, skipped setups, the scoreboard, trades it
+  said no to) and writes 3 short lessons, sent to your phone as "Claude's notes". The next morning's game plan
+  and every trade review see the latest lessons. Text only: Claude still never places orders or changes limits.
+- **More facts for Claude's grade:** today's volume on the last bar vs normal, the option's implied volatility
+  vs the stock's last 20 days of real moves, days to expiry, the scoreboard for this setup and this name, and
+  the bot's own record with this setup.
+- **Best setup first:** when several setups fire in the same 5 minutes they are tried in this order: two
+  setups agreeing, then the morning plan's bias (a setup against it goes last), then news, opening range,
+  pullback, then the busier stock.
+- **Next week's options for single stocks:** single-stock weeklies expire on Fridays only, so with a 7-day limit
+  Thursdays had no usable contract, and this week's chain is often too wide. Single stocks may now use 8-14 day
+  options when this week's fail (`P1K_MAX_DTE_STOCK`, 14). The nearest passing expiry still wins. Such trades
+  are flagged as the `later_expiry` filter test.
+- **Option too pricey test (log only):** `pricey_option` flags a trade whose option's implied volatility is
+  1.5x+ the stock's real moves (`P1K_PRICEY_IV_RATIO`). Nothing is blocked.
+- **Phone dashboard:** add the GitHub secret `DASHBOARD_PASSWORD` and set Settings > Pages > Source to
+  "GitHub Actions". After each trading run (and the scorecard button) the workflow publishes
+  https://davidbog-finance.github.io/trading-bots/ : account, equity curve, trades, funnel, scoreboard, filter
+  tests and Claude's notes. The repo is public, so the page is encrypted with your password; without it the page
+  is a password box and scrambled data. On your computer: `DASHBOARD_PASSWORD=... python -m portfolio1k dashboard --out site`.
+- **Watchlist swap:** MSFT, META and AVGO are out, PLTR, NFLX and HOOD are in. The old three failed the contract
+  filters on both sides even after the Nov 30 loosening (median spread 8-17% of the mid, open interest under 60),
+  so their setups could never become trades. The scorecard button keeps probing a bench of names, the dropped
+  three included (`P1K_PROBE_SYMBOLS`), so the watchlist can follow how option chains actually pass the filters.

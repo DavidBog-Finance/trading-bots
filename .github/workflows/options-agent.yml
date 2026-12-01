@@ -129,7 +129,7 @@ jobs:
           echo "--- bench names (not traded) ---"
           python -m portfolio1k probe --symbols "$PROBE_SYMBOLS" || true
         env:
-          PROBE_SYMBOLS: ${{ vars.P1K_PROBE_SYMBOLS || 'PLTR,NFLX,COIN,MU,UBER,ORCL,HOOD,SHOP,MSTR,SMCI' }}
+          PROBE_SYMBOLS: ${{ vars.P1K_PROBE_SYMBOLS || 'MSFT,META,AVGO,ORCL,MSTR,COIN,MU,SMCI' }}
       - name: Close the open trade
         if: github.event_name == 'workflow_dispatch' && inputs.action == 'close-trade'
         # Also tell a run that is trading right now (it reads phone commands every 30 s)

@@ -124,10 +124,12 @@ jobs:
         run: |
           python -m portfolio1k scorecard
           python -m portfolio1k probe || echo "probe failed (diagnostics only)"
-          # names being considered for the watchlist (repository variable P1K_PROBE_SYMBOLS, e.g. PLTR,NFLX)
-          if [ -n "$PROBE_SYMBOLS" ]; then python -m portfolio1k probe --symbols "$PROBE_SYMBOLS" || true; fi
+          # bench: names that could replace a watchlist name whose options keep failing the filters
+          # (override with the repository variable P1K_PROBE_SYMBOLS)
+          echo "--- bench names (not traded) ---"
+          python -m portfolio1k probe --symbols "$PROBE_SYMBOLS" || true
         env:
-          PROBE_SYMBOLS: ${{ vars.P1K_PROBE_SYMBOLS }}
+          PROBE_SYMBOLS: ${{ vars.P1K_PROBE_SYMBOLS || 'PLTR,NFLX,COIN,MU,UBER,ORCL,HOOD,SHOP,MSTR,SMCI' }}
       - name: Close the open trade
         if: github.event_name == 'workflow_dispatch' && inputs.action == 'close-trade'
         # Also tell a run that is trading right now (it reads phone commands every 30 s)

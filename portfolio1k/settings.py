@@ -126,8 +126,18 @@ MARKET_HOLIDAYS = set(_l("MARKET_HOLIDAYS",
 
 USE_CLAUDE = _b("USE_CLAUDE", True)
 
-# "Option too pricey" test (log only): the option's implied volatility vs the stock's last 20 days of real moves.
+# "Option too pricey" filter: the option's implied volatility vs the stock's last 20 days of real moves.
+# auto (default): logged only until the trade log shows pricey options do worse (see rules.pricey_gate), then it
+# skips them by itself and tells you. on: always skip them. off: log only, never skip.
 PRICEY_IV_RATIO = _f("PRICEY_IV_RATIO", 1.5)
+PRICEY_FILTER = (os.getenv("P1K_PRICEY_FILTER", "") or "auto").strip().lower()
+PRICEY_MIN_TRADES = int(_f("PRICEY_MIN_TRADES", 20))     # trades with the test logged before auto can switch on
+PRICEY_MIN_EACH = int(_f("PRICEY_MIN_EACH", 5))          # and at least this many on each side (pricey / not)
+# Error brake: this many errors inside the window stops new buys (exits and stops keep working) until
+# QUIET minutes pass with no new error, or you send 'resume 1k'.
+ERROR_BRAKE_N = int(_f("ERROR_BRAKE_N", 5))
+ERROR_BRAKE_WINDOW_MIN = _f("ERROR_BRAKE_WINDOW_MIN", 5)
+ERROR_BRAKE_QUIET_MIN = _f("ERROR_BRAKE_QUIET_MIN", 15)
 # Setup scoreboard: every setup is scored on the stock 30 and 60 minutes later and at the close.
 SCOREBOARD_KEEP = int(_f("SCOREBOARD_KEEP", 4000))
 # Password for the phone dashboard (GitHub secret DASHBOARD_PASSWORD). The page is encrypted with it.

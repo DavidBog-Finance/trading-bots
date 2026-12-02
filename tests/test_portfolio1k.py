@@ -321,6 +321,7 @@ def world(monkeypatch, isolated):
     monkeypatch.setattr(trader, "cancel_open_sells", lambda client, sym: log["cancels"].append(f"all:{sym}"))
     monkeypatch.setattr(S, "USE_CLAUDE", True)
     monkeypatch.setattr(runner.N, "fetch_new_articles", lambda: [])
+    monkeypatch.setattr(B, "stock_daily_closes", lambda sym, days=500: pd.Series(dtype=float))   # no network
     return fc, clock, feed, log, isolated
 
 
@@ -1494,3 +1495,147 @@ def test_kill_command_sells_every_open_trade(world):
     r.handle("kill")
     assert store.positions() == [] and store.state()["killed"]
     assert {s for s, _ in log["sells"]} >= {"NVDA261120C00190000", "AMD261120C00150000"}
+
+
+# ---------- upgrades borrowed from other bots: SPY yardstick, pricey filter, bull vs bear, error brake ----------
+
+def _pricey_trades(pricey: list, rest: list) -> list:
+    """Closed trades costing $100 each; pricey/rest are P&L in dollars."""
+    return ([{"pnl": p, "qty": 1, "cost": 100, "shadow": json.dumps({"pricey_option": True})} for p in pricey]
+            + [{"pnl": p, "qty": 1, "cost": 100, "shadow": json.dumps({"pricey_option": False})} for p in rest])
+
+
+def test_pricey_filter_waits_for_data_then_switches_on_only_if_pricey_options_did_worse():
+    few = R.pricey_gate(_pricey_trades([-20] * 4, [10] * 10))
+    assert not few["on"] and "waiting for data" in few["why"]                   # 14 trades, 4 pricey: too few
+    worse = R.pricey_gate(_pricey_trades([-20] * 6, [10] * 14))
+    assert worse["on"] and worse["pricey_avg"] == pytest.approx(-0.2) and worse["rest_avg"] == pytest.approx(0.1)
+    better = R.pricey_gate(_pricey_trades([30] * 6, [10] * 14))
+    assert not better["on"] and "not worse" in better["why"]
+    assert R.pricey_gate([], mode="on")["on"] and not R.pricey_gate(_pricey_trades([-20] * 6, [10] * 14), mode="off")["on"]
+    # costs count: a small paper win that turns into a loss after costs is a loss
+    assert R.pricey_gate(_pricey_trades([2] * 6, [10] * 14), cost_per_contract=6)["on"]
+    # trades without the test logged (no implied volatility) are ignored
+    assert R.pricey_gate([{"pnl": -50, "qty": 1, "cost": 100, "shadow": "{}"}] * 30)["n"] == 0
+
+
+def test_pricey_option_is_skipped_before_claude_once_the_filter_is_on(world, monkeypatch):
+    fc, clock, feed, log, sent = world
+    asked = []
+    monkeypatch.setattr(brain, "review", lambda payload: asked.append(1) or {"take": True, "grade": "A", "reason": "ok"})
+    monkeypatch.setattr(data, "candidates", lambda client, u, d, spot, today:
+                        [{**contract(expiry=date(2026, 11, 20)), "iv": 0.80}] if u == "NVDA" else [])
+    closes = [100.0]
+    for i in range(24):
+        closes.append(closes[-1] * (1.01 if i % 2 else 0.99))                   # ~16% a year: 0.80 is 5x that
+    monkeypatch.setattr(data, "daily_closes", lambda syms: {"NVDA": closes})
+    monkeypatch.setattr(S, "PRICEY_FILTER", "on")
+    r = runner.Runner(fc)
+    r.tick()
+    assert log["buys"] == [] and asked == []
+    assert any(e["kind"] == "skip:pricey" for e in store.all_events())
+    assert "priced for a much bigger move" in R.near_miss(store.all_events())
+
+
+def test_auto_pricey_filter_tells_you_when_it_switches_on(world, monkeypatch):
+    fc, clock, feed, log, sent = world
+    r = runner.Runner(fc)
+    assert r.pricey_filter_on() is False and not any("Pricey" in t for t, _ in sent)
+    monkeypatch.setattr(store, "closed_trades", lambda: _pricey_trades([-20] * 6, [10] * 14))
+    assert r.pricey_filter_on() is True
+    assert [t for t, _ in sent].count("Pricey filter on") == 1
+    r.pricey_filter_on()
+    assert [t for t, _ in sent].count("Pricey filter on") == 1                  # said once, not every time
+    assert "ON, skipping them" in runner.shadow_lines(_pricey_trades([-20] * 6, [10] * 14))
+
+
+def test_spy_yardstick_compares_with_holding_spy_and_measures_the_market_link():
+    days = pd.bdate_range("2026-11-02", periods=25)
+    spy, px = {}, 500.0
+    for i, d in enumerate(days):
+        px *= 1 if i == 0 else (1.01 if i % 2 else 0.995)                     # SPY: up 1%, down 0.5%, ...
+        spy[d.date().isoformat()] = px
+    # one trade a day from day 1, each making $2 per 1% SPY moved that day: results that just follow SPY
+    trades = []
+    for i, d in enumerate(days[1:], start=1):
+        k = d.date().isoformat()
+        prev = spy[days[i - 1].date().isoformat()]
+        trades.append({"opened": k + "T15:00:00", "closed": k + "T16:00:00", "qty": 1, "equity_before": 1000,
+                       "pnl": 1000 * (spy[k] / prev - 1) * 2 + (i % 3) * 0.01})
+    y = R.spy_yardstick(trades, spy)
+    assert y["start"] == "2026-11-02" and y["days"] == 24
+    assert y["spy"] == pytest.approx(px / 500 - 1)
+    assert y["ours"] == pytest.approx(sum(t["pnl"] for t in trades) / 1000)
+    assert y["beta"] == pytest.approx(2, abs=0.2) and y["corr"] > 0.9
+    line = R.yardstick_line(y)
+    assert "holding SPY made" in line and "ahead" in line and "mostly follows SPY" in line and "noise" not in line
+    # after costs, and too few days for a market link
+    short = R.spy_yardstick(trades[:3], dict(list(spy.items())[:4]), cost_per_contract=6)   # 3 market days
+    assert short["ours"] == pytest.approx((sum(t["pnl"] for t in trades[:3]) - 18) / 1000)
+    assert "needs 10+ market days" in R.yardstick_line(short) and "noise" in R.yardstick_line(short)
+    assert R.spy_yardstick([], spy) is None and R.spy_yardstick(trades, {}) is None and R.yardstick_line(None) == ""
+
+
+def test_status_shows_the_spy_yardstick_from_saved_closes(world):
+    fc, clock, feed, log, sent = world
+    store.put("spy_closes", {"2026-11-16": 500.0, "2026-11-17": 505.0, "2026-11-18": 510.0})
+    with store.db() as con:
+        con.execute("insert into trades(opened, closed, symbol, qty, pnl, cost, equity_before) values "
+                    "('2026-11-17T15:00:00+00:00', '2026-11-17T16:00:00+00:00', 'X', 1, 50, 100, 1000)")
+    assert "holding SPY made +2.0%" in runner.Runner(fc).status_text()
+
+
+def test_claude_writes_the_case_for_and_against_before_grading():
+    props = list(brain.REVIEW_SCHEMA["properties"])
+    assert props[:2] == ["case_for", "case_against"] and props.index("take") > 1
+    assert {"case_for", "case_against"} <= set(brain.REVIEW_SCHEMA["required"])
+    assert "case_against" in brain.REVIEW_SYSTEM and "it is a B" in brain.REVIEW_SYSTEM
+
+
+def test_error_brake_rules():
+    assert not R.error_brake([0, 10, 20, 30], 40)                              # 4 errors
+    assert R.error_brake([0, 10, 20, 30, 40], 50)                              # 5 in 5 minutes
+    assert not R.error_brake([0, 10, 20, 30, 400], 410)                        # spread out
+    assert R.brake_on({"brake_until": 100}, 50) and not R.brake_on({"brake_until": 100}, 150) and not R.brake_on({}, 1)
+
+
+def test_error_brake_stops_new_buys_but_not_exits_then_lifts(world, monkeypatch):
+    fc, clock, feed, log, sent = world
+    t = {"now": 1_000_000.0}
+    monkeypatch.setattr(runner.time, "time", lambda: t["now"])
+    r = runner.Runner(fc)
+    for i in range(5):
+        r.record_error(f"boom {i}")
+        t["now"] += 10
+    assert [x for x, _ in sent].count("Error brake on") == 1 and R.brake_on(r.st, t["now"])
+    r.tick()
+    assert log["buys"] == []                                                    # no new buys while braked
+    assert "error brake on" in r.status_text()
+    t["now"] += S.ERROR_BRAKE_QUIET_MIN * 60 + 1                                # 15 quiet minutes
+    r.tick()
+    assert "Error brake off" in [x for x, _ in sent] and log["buys"]
+
+
+def test_resume_clears_the_error_brake(world, monkeypatch):
+    fc, clock, feed, log, sent = world
+    r = runner.Runner(fc)
+    for i in range(5):
+        r.record_error("boom")
+    assert r.st.get("brake_until")
+    r.handle("resume")
+    assert not r.st.get("brake_until") and r.st["err_times"] == []
+    r.tick()
+    assert log["buys"]
+
+
+def test_open_trade_is_still_managed_while_the_brake_is_on(world):
+    fc, clock, feed, log, sent = world
+    r = runner.Runner(fc)
+    r.tick()
+    assert log["buys"]
+    for i in range(5):
+        r.record_error("boom")
+    feed["quote"] = (1.30, 1.34)                                                # past the -30% stop
+    clock["now"] = at("10:05")
+    r.tick()
+    assert log["sells"]

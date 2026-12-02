@@ -865,7 +865,8 @@ def bot_buys_since(orders: list, since_iso: str) -> int:
 
 SKIP_LABELS = {"skip:spy": "SPY was moving the other way", "skip:contract": "no option passed the spread/OI/expiry filters",
                "skip:claude": "Claude said no", "skip:size": "one contract cost more than the budget",
-               "skip:fill": "order didn't fill in 60 s", "skip:held": "already in a trade on that stock"}
+               "skip:fill": "order didn't fill in 60 s", "skip:held": "already in a trade on that stock",
+               "skip:pricey": "the option was priced for a much bigger move than the stock usually makes"}
 
 
 def near_miss(events: list, examples: int = 3) -> str:
@@ -1362,6 +1363,114 @@ def realized_vol(daily_closes, days: int = 20) -> float | None:
 
 def iv_ratio(iv: float | None, rv: float | None) -> float | None:
     return round(iv / rv, 2) if iv and rv and rv > 0 else None
+
+
+def pricey_gate(trades: list, cost_per_contract: float = 0.0, mode: str = "auto", min_trades: int = 20,
+                min_each: int = 5) -> dict:
+    """Should the 'option too pricey' filter skip trades? mode on/off forces it. In auto it switches on only
+    when the log shows pricey options did worse: at least `min_trades` closed trades with the test recorded,
+    `min_each` on each side, pricey ones lost money overall, and their average result (as a share of what
+    was paid) is below the others'. Returns {on, why, n, pricey, rest, pricey_avg, rest_avg}."""
+    import json as _json
+    out = {"on": mode == "on", "n": 0, "pricey": 0, "rest": 0, "pricey_avg": None, "rest_avg": None}
+    flagged, kept = [], []
+    for t in trades:
+        try:
+            sh = _json.loads(t.get("shadow") or "{}")
+        except (TypeError, ValueError):
+            sh = {}
+        if "pricey_option" not in sh or not t.get("cost"):
+            continue
+        r = (t["pnl"] - cost_per_contract * (t.get("qty") or 0)) / t["cost"]
+        (flagged if sh["pricey_option"] else kept).append(r)
+    out.update(n=len(flagged) + len(kept), pricey=len(flagged), rest=len(kept),
+               pricey_avg=sum(flagged) / len(flagged) if flagged else None,
+               rest_avg=sum(kept) / len(kept) if kept else None)
+    if mode == "on":
+        return {**out, "why": "switched on by setting"}
+    if mode == "off":
+        return {**out, "on": False, "why": "switched off by setting (still logged)"}
+    if out["n"] < min_trades or len(flagged) < min_each or len(kept) < min_each:
+        return {**out, "on": False, "why": f"waiting for data: {out['n']}/{min_trades} trades, "
+                                           f"{len(flagged)}/{min_each} pricey, {len(kept)}/{min_each} not"}
+    worse = sum(flagged) < 0 and out["pricey_avg"] < out["rest_avg"]
+    return {**out, "on": worse,
+            "why": (f"pricey options averaged {out['pricey_avg']:+.0%} vs {out['rest_avg']:+.0%} for the rest "
+                    f"({len(flagged)} vs {len(kept)} trades)") + ("" if worse else ": not worse, so not skipping")}
+
+
+# ---------- SPY yardstick: did we beat just holding SPY? ----------
+
+def spy_yardstick(trades: list, spy: dict, cost_per_contract: float = 0.0) -> dict | None:
+    """Compare the account with holding SPY over the same days. trades: closed trades (oldest first) with
+    opened, closed, pnl, qty, equity_before. spy: {"YYYY-MM-DD": close}. Returns ours/spy returns since the
+    day before the first trade, and how closely our daily results follow SPY's daily moves (beta, correlation;
+    needs 10+ market days). None without trades or SPY prices."""
+    trades = [t for t in trades if t.get("closed") and t.get("opened")]
+    if not trades or not spy:
+        return None
+    base = trades[0].get("equity_before") or 0
+    if base <= 0:
+        return None
+    d0 = trades[0]["opened"][:10]
+    days = sorted(spy)
+    before = [d for d in days if d < d0]
+    start = before[-1] if before else days[0]
+    span = [d for d in days if d >= start]
+    if len(span) < 2:
+        return None
+    by_day: dict = {}
+    for t in trades:
+        by_day[t["closed"][:10]] = by_day.get(t["closed"][:10], 0.0) + t["pnl"] - cost_per_contract * (t.get("qty") or 0)
+    net = sum(by_day.values())
+    ours_d, spy_d, eq = [], [], base
+    for a, b in zip(span, span[1:]):
+        p = by_day.get(b, 0.0)
+        ours_d.append(p / eq if eq > 0 else 0.0)
+        spy_d.append(spy[b] / spy[a] - 1 if spy[a] else 0.0)
+        eq += p
+    out = {"start": start, "days": len(span) - 1, "ours": net / base, "spy": spy[span[-1]] / spy[start] - 1,
+           "beta": None, "corr": None}
+    out["ahead"] = out["ours"] - out["spy"]
+    if len(ours_d) >= 10:
+        mo, ms = sum(ours_d) / len(ours_d), sum(spy_d) / len(spy_d)
+        cov = sum((o - mo) * (x - ms) for o, x in zip(ours_d, spy_d))
+        vs = sum((x - ms) ** 2 for x in spy_d)
+        vo = sum((o - mo) ** 2 for o in ours_d)
+        if vs > 0:
+            out["beta"] = cov / vs
+        if vs > 0 and vo > 0:
+            out["corr"] = cov / math.sqrt(vs * vo)
+    return out
+
+
+def yardstick_line(y: dict | None) -> str:
+    if not y:
+        return ""
+    d = y["start"]
+    line = (f"SPY yardstick ({y['days']} market days since {int(d[5:7])}/{int(d[8:10])}): we made {y['ours']:+.1%} "
+            f"after costs, holding SPY made {y['spy']:+.1%}, so we are {'ahead' if y['ahead'] >= 0 else 'behind'} "
+            f"by {abs(y['ahead']) * 100:.1f} points")
+    if y.get("beta") is not None and y.get("corr") is not None:
+        link = "mostly follows SPY" if abs(y["corr"]) >= 0.6 else "partly follows SPY" if abs(y["corr"]) >= 0.3 \
+            else "doesn't just follow SPY"
+        line += f". Market link: beta {y['beta']:.2f}, correlation {y['corr']:+.2f} (our result {link})"
+    else:
+        line += ". Market link: needs 10+ market days"
+    if y["days"] < 20:
+        line += ". Under 20 days, this is mostly noise"
+    return line
+
+
+# ---------- error brake ----------
+
+def error_brake(times: list, now_ts: float, n: int = 5, window_s: float = 300) -> bool:
+    """True when at least `n` errors happened in the last `window_s` seconds. times: epoch seconds."""
+    return n > 0 and sum(1 for t in times if now_ts - t <= window_s) >= n
+
+
+def brake_on(st: dict, now_ts: float) -> bool:
+    return bool(st.get("brake_until")) and now_ts < st["brake_until"]
 
 
 # ---------- structured numbers for the phone dashboard (the text reports above, as tables) ----------

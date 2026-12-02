@@ -1,7 +1,8 @@
 """Claude's part in Portfolio 1k. Claude never places orders and never changes limits:
   1. Morning game plan: reads overnight news for the watchlist, notes the day's risks and a bias per name.
   2. Trade review: when a setup fires, Claude sees the setup, the chart numbers, SPY, news and the
-     picked contract, and answers take/skip plus a grade (A+ / A / B). Code decides size from the grade
+     picked contract, writes the best case for and against the trade (bull vs bear check), then answers
+     take/skip plus a grade (A+ / A / B). Code decides size from the grade
      and the full-port rules. If Claude is unavailable, setups 1 and 2 still trade at standard size.
   3. News scoring (news.py) feeds setup 3.
   4. After the close: reviews the day (trades, skipped setups, the setup scoreboard) and writes 3 short
@@ -36,7 +37,11 @@ REVIEW_SYSTEM = """You review one proposed options day trade for a $1,000-class 
 take-profits, size caps, time limits) are enforced by code; your job is judgment: does this setup make
 sense right now given the chart numbers, the market (SPY), the news and the morning game plan?
 
-Grade it:
+First argue both sides, before deciding anything:
+  case_for: the strongest reason this trade works (at most 25 words).
+  case_against: the strongest honest reason it fails: the bear case for a call, the bull case for a put
+  (at most 25 words). Look for it properly: the tape, SPY, the news, the price of the option, the time of day.
+Then grade it, weighing both. If the case against is about as strong as the case for, it is a B.
   A+  exceptional: the setup is clean, the news/market strongly agree, nothing argues against it
   A   a good, normal setup
   B   marginal: something argues against it (choppy tape, news against it, late in the move)
@@ -50,8 +55,12 @@ Extra facts you may get: rel_volume_last_bar (1.0 = a normal bar for today), opt
 the stock moved the setup's way 1 hour after this kind of setup fired, across all recent setups),
 my_trades_with_this_setup, and recent_lessons you wrote after earlier closes. Small samples are noise."""
 
-REVIEW_SCHEMA = {"type": "object", "additionalProperties": False, "required": ["take", "grade", "reason", "win_prob"],
-                 "properties": {"take": {"type": "boolean"},
+# case_for and case_against come first so they are written before the decision (bull vs bear check).
+REVIEW_SCHEMA = {"type": "object", "additionalProperties": False,
+                 "required": ["case_for", "case_against", "take", "grade", "reason", "win_prob"],
+                 "properties": {"case_for": {"type": "string"},
+                                "case_against": {"type": "string"},
+                                "take": {"type": "boolean"},
                                 "grade": {"type": "string", "enum": ["A+", "A", "B"]},
                                 "reason": {"type": "string"},
                                 "win_prob": {"type": "number", "minimum": 0, "maximum": 1}}}

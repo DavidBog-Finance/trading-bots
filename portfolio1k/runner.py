@@ -87,6 +87,51 @@ class Runner:
         store.event(kind, msg)
         B.notify(msg, title or kind, prio, tags)
 
+    def pricey_filter_on(self) -> bool:
+        """The 'option too pricey' filter (rules.pricey_gate). Tells you once when auto mode switches it on or off."""
+        g = R.pricey_gate(store.closed_trades(), S.REAL_COST_PER_CONTRACT, S.PRICEY_FILTER,
+                          S.PRICEY_MIN_TRADES, S.PRICEY_MIN_EACH)
+        was = bool(store.get("pricey_gate_on"))
+        if g["on"] != was:
+            store.put("pricey_gate_on", g["on"])
+            if S.PRICEY_FILTER == "auto":
+                self.notify(("Now skipping options priced for a much bigger move than the stock usually makes: "
+                             if g["on"] else "Stopped skipping pricey options: ") + g["why"],
+                            "Pricey filter on" if g["on"] else "Pricey filter off", tags="money_with_wings")
+        return g["on"]
+
+    def record_error(self, what: str):
+        """Error brake: ERROR_BRAKE_N errors within ERROR_BRAKE_WINDOW_MIN stop new buys until
+        ERROR_BRAKE_QUIET_MIN minutes pass with no new error. Exits and the resting stops keep working."""
+        now = time.time()
+        window = S.ERROR_BRAKE_WINDOW_MIN * 60
+        st = self.st
+        st["err_times"] = [t for t in st.get("err_times", []) if now - t <= window] + [now]
+        if R.brake_on(st, now):
+            st["brake_until"] = now + S.ERROR_BRAKE_QUIET_MIN * 60   # still failing: keep the brake on
+        elif R.error_brake(st["err_times"], now, S.ERROR_BRAKE_N, window):
+            st["brake_until"] = now + S.ERROR_BRAKE_QUIET_MIN * 60
+            self.notify(f"{len(st['err_times'])} errors in {S.ERROR_BRAKE_WINDOW_MIN:g} minutes (last: {what[:150]}).\n"
+                        f"No new buys until {S.ERROR_BRAKE_QUIET_MIN:g} minutes pass with no error. Open trades are "
+                        f"still managed and their stops rest at Alpaca. Send 'resume 1k' to clear it now.",
+                        "Error brake on", prio="high", tags="rotating_light")
+        try:
+            self.save()
+        except Exception:
+            pass
+
+    def brake_check(self) -> str | None:
+        """Why new buys are braked, or None. Says so once when the brake comes off by itself."""
+        st = self.st
+        if not st.get("brake_until"):
+            return None
+        if R.brake_on(st, time.time()):
+            return "error brake (too many errors in a row)"
+        st.pop("brake_until", None)
+        st["err_times"] = []
+        self.notify("No errors for a while: looking for trades again.", "Error brake off", tags="white_check_mark")
+        return None
+
     def problem(self, msg: str):
         self.st["problem_day"] = now_et().date().isoformat()
         store.event("problem", msg)
@@ -197,6 +242,7 @@ class Runner:
             B.log.warning("[1k] no game plan today: %s", e)
             plan = None
         store.put("prep", {"day": today, "earnings": earn, "plan": plan})
+        spy_closes(refresh=True)
         if plan:
             store.event("plan", plan.get("summary", ""))
         B.log.info("[1k] prep done: earnings %s; plan: %s", earn, (plan or {}).get("summary", "none")[:200])
@@ -252,7 +298,8 @@ class Runner:
             self.notify("No new trades. Open trades are still managed.\nSend 'resume 1k' to restart.", "Paused",
                         tags="pause_button")
         elif cmd == "resume":
-            self.st.update(paused=False, killed=False)
+            self.st.update(paused=False, killed=False, err_times=[])
+            self.st.pop("brake_until", None)
             self.notify("Looking for trades again.", "Resumed", tags="arrow_forward")
         elif cmd == "close":
             ps = self.positions()
@@ -319,6 +366,7 @@ class Runner:
                 self._manage_one(p, now, next_day)
             except Exception as e:
                 B.log.warning("[1k] managing %s failed: %s", p.get("symbol"), e)
+                self.record_error(f"managing {p.get('symbol')}: {e}")
                 err = err or e
         if err:
             raise err
@@ -597,6 +645,12 @@ class Runner:
             return False
         review = None
         rv = R.realized_vol(self.daily.get(sig.symbol, []))
+        ratio = R.iv_ratio(pick.get("iv"), rv)
+        if ratio is not None and ratio >= S.PRICEY_IV_RATIO and self.pricey_filter_on():
+            store.event("skip:pricey", f"{pick['symbol']}: implied volatility {ratio:.1f}x the stock's real moves "
+                                       f"(limit {S.PRICEY_IV_RATIO:.1f}x)")
+            self.skip_why = "option too pricey"
+            return False
         if S.USE_CLAUDE:
             board = store.get("board_results") or []
             mine = [t for t in store.closed_trades() if (t.get("setup") or "").split("+")[0] == sig.setup]
@@ -664,7 +718,6 @@ class Runner:
                                           or review.get("grade") == "B")
         if sig.symbol not in S.ETFS:
             shadow["later_expiry"] = (pick["expiry"] - today).days > S.MAX_DTE
-        ratio = R.iv_ratio(pick.get("iv"), rv)
         if ratio is not None:
             shadow["pricey_option"] = ratio >= S.PRICEY_IV_RATIO
         try:
@@ -991,12 +1044,15 @@ class Runner:
             flags.append("full port off")
         if R.loose_on(st, now_et().date()):
             flags.append("less picky today")
+        if R.brake_on(st, time.time()):
+            flags.append("error brake on (no new buys)")
         if flags:
             lines.append("Note: " + ", ".join(flags))
         trades = store.closed_trades()
         card = R.scorecard(trades, S.REAL_COST_PER_CONTRACT)
         lines += ["", scorecard_line(card)]
-        lines += [x for x in (cost_line(trades), grade_lines(trades), luck_line(trades), claude_line(trades)) if x]
+        lines += [x for x in (cost_line(trades), yardstick_line(trades), grade_lines(trades), luck_line(trades),
+                              claude_line(trades)) if x]
         return "\n".join(lines)
 
     def daily_summary(self, now: datetime):
@@ -1048,6 +1104,7 @@ class Runner:
                 self.bars = data.intraday_bars(syms, now)
             except Exception as e:
                 B.log.warning("[1k] bars failed: %s", e)
+                self.record_error(f"price data: {e}")
                 self.bars = {}
             next_day = clock.next_open.astimezone(ET).date() if clock.next_open.astimezone(ET).date() > now.date() \
                 else R.add_trading_days(now.date(), 1)
@@ -1083,7 +1140,7 @@ class Runner:
             except Exception as e:
                 B.log.warning("[1k] daily closes failed: %s", e)
         self.news(now)
-        why = self.scan(now, acct, equity)
+        why = self.brake_check() or self.scan(now, acct, equity)
         if why and why != self.st.get("last_block"):
             self.st["last_block"] = why
             B.log.info("[1k] no new entries: %s", why)
@@ -1129,6 +1186,7 @@ class Runner:
             return True
         except Exception as e:
             B.log.exception("[1k] tick failed")
+            self.record_error(f"{type(e).__name__}: {e}")
             last = store.get("last_error_alert") or 0
             if time.time() - last > 3600:
                 store.put("last_error_alert", time.time())
@@ -1149,6 +1207,29 @@ def cost_line(trades: list) -> str:
     return (f"Costs ({c['trades']} trades, {S.OPTION_FEED} quotes): paid {c['entry_slip_pct']:+.1%} vs mid in, "
             f"{c['exit_slip_pct']:+.1%} out, spread {c['spread_pct']:.1%}; about {fmt_money(c['avg_round_trip'])} per round trip "
             f"x {c['trades_per_year']:.0f} trades/yr = {fmt_money(c['cost_per_year'])}/yr")
+
+
+def spy_closes(refresh: bool = False) -> dict:
+    """SPY daily closes {"YYYY-MM-DD": close}, kept in memory so the history grows past what one fetch returns.
+    refresh=True fetches from Alpaca first (once a day at prep, and for the scorecard button)."""
+    have = store.get("spy_closes") or {}
+    if refresh:
+        try:
+            s = B.stock_daily_closes("SPY", days=400)
+            have.update({d.date().isoformat(): round(float(v), 4) for d, v in s.items()})
+            store.put("spy_closes", dict(sorted(have.items())[-800:]))
+        except Exception as e:
+            B.log.info("[1k] SPY closes for the yardstick failed: %s", e)
+    return have
+
+
+def yardstick_line(trades: list, refresh: bool = False) -> str:
+    """Did we beat just holding SPY over the same days, and do our results simply follow the market?"""
+    try:
+        return R.yardstick_line(R.spy_yardstick(trades, spy_closes(refresh), S.REAL_COST_PER_CONTRACT))
+    except Exception as e:   # a report line must never break the status message
+        B.log.info("[1k] SPY yardstick failed: %s", e)
+        return ""
 
 
 def grade_lines(trades: list) -> str:
@@ -1190,7 +1271,9 @@ def claude_line(trades: list) -> str:
 
 def shadow_lines(trades: list) -> str:
     rows = R.shadow_report(trades, S.REAL_COST_PER_CONTRACT)
-    return ("Filter tests (logged only, not used yet):\n" + "\n".join(rows)) if rows else ""
+    g = R.pricey_gate(trades, S.REAL_COST_PER_CONTRACT, S.PRICEY_FILTER, S.PRICEY_MIN_TRADES, S.PRICEY_MIN_EACH)
+    gate = f"Pricey-option filter: {'ON, skipping them' if g['on'] else 'off'} ({S.PRICEY_FILTER}): {g['why']}"
+    return (("Filter tests (logged only, not used yet):\n" + "\n".join(rows) + "\n") if rows else "") + gate
 
 
 def research_lines(trades: list) -> str:

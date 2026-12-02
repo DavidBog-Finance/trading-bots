@@ -61,7 +61,7 @@ def main():
         trades = store.closed_trades()
         card = R.scorecard(trades, S.REAL_COST_PER_CONTRACT)
         print(runner.scorecard_line(card))
-        for line in (runner.cost_line(trades), runner.grade_lines(trades), runner.luck_line(trades),
+        for line in (runner.cost_line(trades), runner.yardstick_line(trades, refresh=True), runner.grade_lines(trades), runner.luck_line(trades),
                      runner.claude_line(trades), runner.shadow_lines(trades), runner.research_lines(trades)):
             if line:
                 print(line)

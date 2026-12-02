@@ -19,7 +19,8 @@ Full plan: the "Portfolio 1k: options-only plan" doc. Paper first: 6+ weeks and 
 | Contract | delta 0.40-0.55, open interest 1,000+ (or 100+ with 1,000+ traded today), spread <= 5% of mid (ETFs: $0.03 or 2% of mid, whichever is larger), volume 500+ when known |
 
 Claude (your Pro plan) writes a morning game plan, scores watchlist news, and grades each trade
-A+/A/B before it is placed. If Claude is unavailable, setups 1 and 2 still trade at standard size.
+A+/A/B before it is placed. Before grading it writes the best case for the trade and the best case against it
+(bull vs bear check), and an even fight means a B. If Claude is unavailable, setups 1 and 2 still trade at standard size.
 
 ## Where it runs
 - **Now: GitHub Actions** (`.github/workflows/options-agent.yml`), free on a public repo.
@@ -62,6 +63,19 @@ a position the memory lost is taken back (tagged `recovered`, normal stop), a po
 holds is closed at its real fill price, a different quantity uses Alpaca's number, and today's / this
 week's trade counts are rebuilt from Alpaca's order history so the daily and weekly limits still hold.
 Each run stops at 330 minutes so the "Save memory" step always has time to run.
+
+## Safety and yardsticks borrowed from other bots (Dec 2026)
+
+- **SPY yardstick**: status, the daily summary and the scorecard button show what holding SPY made over the same
+  days, after our estimated real costs, and (after 10+ market days) how closely our daily results follow SPY
+  (beta and correlation). SPY closes are fetched once a day and kept in memory.
+- **Option-too-pricey filter** (`P1K_PRICEY_FILTER`, default `auto`): options whose implied volatility is 1.5x+ the
+  stock's last 20 days of real moves are logged. In `auto` they are skipped (before asking Claude) only once
+  20+ trades with the test, 5+ on each side, show pricey ones lost money and did worse than the rest; you get one
+  alert when it switches on or off. `on` always skips them, `off` only logs.
+- **Error brake**: 5 errors within 5 minutes stop new buys until 15 minutes pass with no new error (one alert
+  each way). Open trades are still managed and their stops rest at Alpaca. `resume 1k` clears it at once.
+  `P1K_ERROR_BRAKE_N`, `P1K_ERROR_BRAKE_WINDOW_MIN`, `P1K_ERROR_BRAKE_QUIET_MIN`.
 
 ## Cost log and grade report card
 

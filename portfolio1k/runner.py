@@ -8,6 +8,7 @@ Every LOOP_SEC (15 s) during market hours it: reads phone commands, manages ever
 (stop, take-profits, setup stop, time stop), and looks for a setup on a stock it is not already trading.
 """
 import json
+import re
 import time
 import urllib.request
 from datetime import date, datetime, timedelta, timezone
@@ -208,9 +209,15 @@ class Runner:
         return None
 
     def problem(self, msg: str):
+        """Phone alert for something that needs a look. The same alert (numbers aside) goes out at most once per
+        30 minutes; every one is still written to the log."""
         self.st["problem_day"] = now_et().date().isoformat()
         store.event("problem", msg)
-        B.alert(msg, "Needs attention")
+        send, self.st["problem_sent"] = R.should_send(self.st.get("problem_sent"), re.sub(r"[\d$.,:%+-]+", "#", msg)[:90],
+                                                      time.time())
+        self.save()
+        if send:
+            B.alert(msg, "Needs attention")
 
     # ---------- rebuilding memory from Alpaca ----------
     def startup(self):
@@ -382,11 +389,12 @@ class Runner:
             store.put("filters_on", [])
             self.notify("All switched-on filters are off again (they are still logged).", "Filters off", tags="gear")
         elif cmd == "close":
-            ps = self.positions()
+            root = R.parse_close(text, S.CONTROL_PIN)
+            ps = [p for p in self.positions() if root is None or p["root"] == root]
             for p in ps:
-                self.exit(p, R.Exit(p["qty"], "you asked from your phone", "manual"))
+                self.exit(p, R.Exit(p["qty"], "you sold it from your phone", "manual"))
             if not ps:
-                B.notify("There is no open trade to close.", "Close", "low", "information_source")
+                B.notify(f"There is no open {root + ' ' if root else ''}trade to sell.", "Close", "low", "information_source")
         elif cmd == "kill":
             self.kill("kill command from your phone")
         elif cmd in ("nofull", "full"):
@@ -394,9 +402,9 @@ class Runner:
             self.notify(f"Full-port trades are {'ON' if cmd == 'full' else 'OFF'}.", "Setting", tags="gear")
         elif cmd == "loose":
             self.st["loose_day"] = now_et().date().isoformat()
-            self.notify("Less picky for the rest of today: looser option filters, SPY may disagree, and a Claude "
-                        "grade B is taken. It still waits for a real setup and keeps every limit, stop and exit.\n"
-                        "Send 'strict 1k' to go back.", "Less picky today", tags="mag")
+            self.notify("For the rest of today the bot takes more setups: looser option rules, and a so-so grade "
+                        "from Claude is OK. Stops and exits stay the same.\nSend 'strict 1k' to go back.",
+                        "Less picky today", tags="mag")
         elif cmd == "strict":
             self.st.pop("loose_day", None)
             self.notify("Back to the normal filters.", "Normal filters", tags="straight_ruler")
@@ -404,7 +412,7 @@ class Runner:
             self.manual_buy(text)
         elif cmd == "help":
             B.notify("status 1k: account and open trades\nhelp 1k: this list\npause 1k / resume 1k: stop or restart new trades\n"
-                     "close 1k: sell every open trade now\nkill 1k: sell everything and stop\nfull 1k / nofull 1k: full-port on/off\n"
+                     "close 1k: sell every open trade now\nclose NVDA 1k: sell just the NVDA trade\nkill 1k: sell everything and stop\nfull 1k / nofull 1k: full-port on/off\n"
                      "loose 1k / strict 1k: less picky today / back to normal\n"
                      "buy NVDA 142P 12/5 1k: buy that option now (add 'qty 2' to cap contracts); normal stop and exits\n"
                      "yes 1k / no 1k: accept or skip Claude's filter suggestion\nnofilters 1k: switch every suggested filter off"
@@ -618,7 +626,7 @@ class Runner:
         self.drop_position(p)
         eq = float(self.account().equity) if not C.DRY_RUN else 0
         day0 = self.st.get("day_start_equity")
-        title, body, tags = R.sell_alert(p["symbol"], qty, p["entry"], px, pnl, p["cost"], ex.reason,
+        title, body, tags = R.sell_alert(p["symbol"], qty, p["entry"], px, pnl, p["cost"], R.EXIT_WORDS.get(ex.kind, ex.reason),
                                          R.held_for(p.get("opened"), datetime.now(timezone.utc)), eq,
                                          eq - day0 if eq and day0 else None)
         if self.st.get("pause_until", "") > now_et().date().isoformat():
@@ -1072,7 +1080,7 @@ class Runner:
         and trade reviews, and sent to the phone. Text only: it changes no rule, limit or order."""
         today = now.date().isoformat()
         if self.st.get("review_day") == today or self.st.get("summary_day") != today:
-            return
+            return None
         self.st["review_day"] = today
         self.save()
         try:
@@ -1083,7 +1091,7 @@ class Runner:
         trades = [t for t in store.closed_trades() if (t.get("closed") or "") and
                   datetime.fromisoformat(t["closed"]).astimezone(ET).date().isoformat() == today]
         if not S.USE_CLAUDE or not (board or trades):
-            return
+            return None
         keys = ("sym", "setup", "dir", "time", "fate", "m30", "m60", "close", "best", "worst")
         day0 = now.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc).isoformat()
         payload = {"day": today,
@@ -1101,18 +1109,15 @@ class Runner:
                    "filters_you_may_suggest": {f: R.SHADOW_FILTERS[f] for f in S.PROPOSABLE_FILTERS}}
         out = brain.lessons(payload)
         if not out:
-            return
+            return None
         hist = (store.get("lessons") or []) + [{"day": today, **out}]
         store.put("lessons", hist[-20:])
         store.event("lessons", json.dumps(out)[:1900])
-        body = out.get("summary", "") + "\n" + "\n".join(f"{i}. {x}" for i, x in enumerate(out.get("lessons", []), 1))
-        if out.get("watch_tomorrow"):
-            body += "\nTomorrow: " + out["watch_tomorrow"]
-        B.notify(body, "Claude's notes", "low", "memo")
         try:
             self.offer_proposal(out.get("proposal"), today)
         except Exception as e:
             B.log.info("[1k] filter suggestion failed: %s", e)
+        return out   # sent inside the evening wrap-up
 
     # ---------- news ----------
     def news(self, now: datetime):
@@ -1134,24 +1139,23 @@ class Runner:
         eq = float(acct.equity)
         dep = self.deposits()
         st = self.st
-        lines = [f"Account {fmt_money(eq)}, cash {fmt_money(float(acct.cash))}"
-                 + (f", today {R.fmt_signed(eq - st['day_start_equity'])}" if st.get("day_start_equity") else ""),
-                 (f"Kill floor {fmt_money(dep * S.KILL_PCT)} ({S.KILL_PCT:.0%} of {fmt_money(dep)} deposited)"
-                  if S.KILL_PCT else "Kill floor: off (only 'kill 1k' stops it)")]
+        lines = [f"Account: {fmt_money(eq)}"
+                 + (f" ({R.fmt_signed(eq - st['day_start_equity'])} today)" if st.get("day_start_equity") else "")
+                 + f". Cash free: {fmt_money(float(acct.cash))}."]
+        if S.KILL_PCT:
+            lines.append(f"Kill floor: {fmt_money(dep * S.KILL_PCT)}.")
         ps = self.positions()
         for p in ps:
-            last = p.get("last_mark", p["entry"])
-            lines.append(f"Open: {R.contract_label(p['symbol'])}, {p['qty']} @ ${p['entry']:.2f}, now ${last:.2f} "
-                         f"({last / p['entry'] - 1:+.0%}), stop ${p['stop']:.2f}")
+            lines.append(f"Open: {R.plain_open(p)}, stop ${p['stop']:.2f}.")
         if not ps:
-            lines.append("Open: none")
+            lines.append("Open: nothing.")
         lines.append(f"Trades: {st.get('trades_day', 0)}{f' of {S.MAX_TRADES_DAY}' if S.MAX_TRADES_DAY else ''} today, "
-                     f"{st.get('trades_week', 0)}{f' of {S.MAX_TRADES_WEEK}' if S.MAX_TRADES_WEEK else ''} this week")
+                     f"{st.get('trades_week', 0)}{f' of {S.MAX_TRADES_WEEK}' if S.MAX_TRADES_WEEK else ''} this week.")
         flags = [k for k in ("killed", "paused") if st.get(k)]
         if st.get("pause_until", "") > now_et().date().isoformat():
             flags.append(f"no new trades until {st['pause_until']}")
-        if not st.get("full_enabled", S.FULL_PORT_ENABLED):
-            flags.append("full port off")
+        if st.get("full_enabled", S.FULL_PORT_ENABLED):
+            flags.append("full-size trades on")
         if R.loose_on(st, now_et().date()):
             flags.append("less picky today")
         if R.brake_on(st, time.time()):
@@ -1159,12 +1163,11 @@ class Runner:
         if store.get("filters_on"):
             flags.append("filters on: " + ", ".join(store.get("filters_on")))
         if flags:
-            lines.append("Note: " + ", ".join(flags))
+            lines.append("Note: " + ", ".join(flags) + ".")
         trades = store.closed_trades()
-        card = R.scorecard(trades, S.REAL_COST_PER_CONTRACT)
-        lines += ["", scorecard_line(card)]
-        lines += [x for x in (cost_line(trades), yardstick_line(trades), grade_lines(trades), luck_line(trades),
-                              claude_line(trades)) if x]
+        lines.append(R.plain_record(R.scorecard(trades, S.REAL_COST_PER_CONTRACT)))
+        lines += [x for x in (plain_yardstick_line(trades),) if x]
+        lines.append("More numbers: your dashboard.")
         return "\n".join(lines)
 
     def daily_summary(self, now: datetime):
@@ -1176,26 +1179,33 @@ class Runner:
             return
         self.st["summary_day"] = today
         self.save()
-        traded = any(t["closed"] and t["closed"][:10] >= (now - timedelta(days=1)).date().isoformat() for t in store.closed_trades())
+        # One evening message (2026-12-01, David: fewer, plainer alerts). It replaces 'Setups today',
+        # 'Daily summary' and 'Claude's notes'. The detailed numbers live on the dashboard.
+        notes = None
+        try:
+            notes = self.daily_review(now)
+        except Exception as e:
+            B.log.warning("[1k] after-close review failed: %s", e)
         day0 = now.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc).isoformat(timespec="seconds")
-        near = R.near_miss(store.events_since(day0))
-        if near:
-            B.notify(near, "Setups today", "low", "mag")
-        if traded or self.st.get("trades_day") or self.st.get("problem_day") == today or now.weekday() == 4:
-            title = "Weekly scorecard" if now.weekday() == 4 else "Daily summary"
-            trades = store.closed_trades()
-            card = R.scorecard(trades, S.REAL_COST_PER_CONTRACT)
-            todays = [t for t in trades if t.get("closed") and
-                      datetime.fromisoformat(t["closed"]).astimezone(ET).date() == now.date()]
-            head = ("Closed today:\n" + "\n".join(R.trade_line(t) for t in todays) + "\n\n") if todays else ""
-            extra = ""
-            if now.weekday() == 4:
-                todo = R.go_live_ready(card, 0, R.expectancy_ci(trades, S.REAL_COST_PER_CONTRACT))
-                extra = "\n\nGo-live bars still open: " + (", ".join(todo) if todo else "none, all met")
-                for line in (shadow_lines(trades), research_lines(trades)):
-                    if line:
-                        extra += "\n" + line
-            B.notify(head + self.status_text() + extra, title, "low", "bar_chart")
+        events = store.events_since(day0)
+        trades = store.closed_trades()
+        todays = [t for t in trades if t.get("closed") and
+                  datetime.fromisoformat(t["closed"]).astimezone(ET).date() == now.date()]
+        friday = now.weekday() == 4
+        opens = self.positions()
+        if not (todays or (opens and now.weekday() < 5) or notes or friday or self.st.get("trades_day")
+                or self.st.get("problem_day") == today or any(e["kind"] == "setup" for e in events)):
+            return
+        try:
+            eq = float(self.account().equity)
+        except Exception:
+            eq = None
+        yard = plain_yardstick_line(trades) if friday else ""
+        title, body = R.evening_wrap(eq, self.st.get("day_start_equity") if self.st.get("day") == today else None,
+                                     todays, opens, events, R.scorecard(trades, S.REAL_COST_PER_CONTRACT), notes,
+                                     friday, yard,
+                                     R.early_line(trades, S.REAL_COST_PER_CONTRACT) if friday else "")
+        B.notify(body, title, "low", "bar_chart")
 
     # ---------- main ----------
     def tick(self):
@@ -1241,11 +1251,7 @@ class Runner:
         except Exception as e:
             B.log.warning("[1k] morning prep failed: %s", e)
         if not clock.is_open:
-            self.daily_summary(now)
-            try:
-                self.daily_review(now)
-            except Exception as e:
-                B.log.warning("[1k] after-close review failed: %s", e)
+            self.daily_summary(now)   # also runs Claude's after-close review
             return
         if not self.daily:
             try:
@@ -1340,6 +1346,15 @@ def yardstick_line(trades: list, refresh: bool = False) -> str:
     """Did we beat just holding SPY over the same days, and do our results simply follow the market?"""
     try:
         return R.yardstick_line(R.spy_yardstick(trades, spy_closes(refresh), S.REAL_COST_PER_CONTRACT))
+    except Exception as e:   # a report line must never break the status message
+        B.log.info("[1k] SPY yardstick failed: %s", e)
+        return ""
+
+
+def plain_yardstick_line(trades: list, refresh: bool = False) -> str:
+    """The SPY comparison in plain words, for the phone."""
+    try:
+        return R.plain_yardstick(R.spy_yardstick(trades, spy_closes(refresh), S.REAL_COST_PER_CONTRACT))
     except Exception as e:   # a report line must never break the status message
         B.log.info("[1k] SPY yardstick failed: %s", e)
         return ""

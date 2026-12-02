@@ -28,7 +28,7 @@ ET = ZoneInfo("America/New_York")
 FLOW_TOPIC = os.getenv("FLOW_TOPIC", "")
 HELP = ("Send one alert per line, e.g.\nAAPL 12/20 230C ask $250K sweep\n"
         "Add 'on 11/18' for an older alert, 'guess bull' or 'guess bear' to test yourself.\n"
-        "Words: report | list | delete N | help")
+        "Words: report (short) | report full | list | delete N | help")
 
 
 def now_et() -> datetime:
@@ -56,14 +56,13 @@ def add_text(text: str, when: datetime | None = None) -> list[str]:
             continue
         day = a.alert_day or when.date()
         n = S.add(a, when.isoformat(timespec="minutes"), day.isoformat())
-        read = {"bullish": "bullish (expects up)", "bearish": "bearish (expects down)"}.get(
-            a.direction, "unclear (no ask/bid side given)")
+        read = O.bet_words(a.direction) if a.direction in O.BET else "direction unclear (no buy or sell side given)"
         extra = ""
         if a.expiry and (a.expiry - day).days <= 3:
-            extra = " Note: 0-3 days to expiry, often a lotto bet or a hedge."
+            extra = " It expires within 3 days, so it may be a long shot or a hedge."
         if a.side == "bid":
-            extra += " Bid side can also be someone closing a position."
-        replies.append(f"#{n} {a.short()} on {day:%a %m/%d}: read {read}.{extra}")
+            extra += " Selling can also mean someone is just closing a position."
+        replies.append(f"Logged #{n}: {a.symbol} on {day:%a %b} {day.day}, a {read}.{extra}")
     return replies
 
 
@@ -75,6 +74,8 @@ def command(text: str) -> str | None:
     if words[0] == "help" and len(words) == 1:
         return HELP
     if words[0] in ("report", "scorecard") and len(words) == 1:
+        return O.simple_scorecard(S.rows())
+    if words[0] in ("report", "scorecard") and words[1:] == ["full"]:
         return O.scorecard(S.rows())
     if words[0] == "list" and len(words) == 1:
         rs = S.rows()[-10:]
@@ -204,10 +205,7 @@ def fill_outcomes(now: datetime | None = None, closes_fn=None, option_fn=None) -
                 r["beta"] = O.beta(s, spy, day)
             S.update(r["id"], base=base, beta=r.get("beta"),
                      **{f"m_{h}": stock, f"spy_{h}": spy_move, f"v_{h}": v, f"d_{h}": str(when), f"o_{h}": om})
-            spy_txt = f", SPY {spy_move:+.1%}" if spy_move is not None else ""
-            opt_txt = f"; the option {om:+.0%}" if om is not None else ""
-            done.append(f"#{r['id']} {r['symbol']} {r['direction']} -> {'1 day' if h == '1d' else '1 week'}: "
-                        f"{stock:+.1%}{spy_txt} = {v}{opt_txt}")
+            done.append(O.result_line(r["symbol"], r["direction"], h, stock, spy_move, v, om))
     return done
 
 
@@ -238,13 +236,16 @@ def scan(now: datetime | None = None, scan_fn=None, catch_up: bool = False) -> l
         alerts = scan_fn(day)
     lines = []
     for a in alerts:
-        n = S.add(a, now.isoformat(timespec="minutes"), day.isoformat())
-        read = a.direction if a.direction != "unclear" else "unclear (mixed buying and selling)"
-        lines.append(f"#{n} {a.text}: {read}")
+        S.add(a, now.isoformat(timespec="minutes"), day.isoformat())
+        when = f"{a.expiry:%b} {a.expiry.day} " if a.expiry else ""
+        strike = f"${a.strike:g} " if a.strike is not None else ""
+        lines.append(f"- {a.symbol}: {P.money(a.premium)} of {when}{strike}{a.kind}s. "
+                     f"{'Looks like a ' + O.bet_words(a.direction) if a.direction in O.BET else 'Mixed buying and selling'}.")
     S.put("scan_day", day.isoformat())
     if lines:
-        say("Today's biggest unusual option volume on your watchlist (estimated side):\n" + "\n".join(lines),
-            "Flow scan")
+        say("Unusually big option trades on your stocks today. Whether each is a bet up or down is a best guess "
+            "from free, delayed data.\n" + "\n".join(lines) + "\nYou'll see how they did tomorrow evening.",
+            "Big option bets today")
     return lines
 
 
@@ -269,19 +270,23 @@ def run_once(now: datetime | None = None, scan_too: bool = False):
         except Exception as e:
             B.log.warning("flow scan failed: %s", e)
     done = fill_outcomes(now)
-    daily = [d for d in done if "-> 1 week" not in d]
+    daily = [d for d in done if " in 1 week" not in d]
     if daily:
-        say("\n".join(daily[:20]) + (f"\n...and {len(daily) - 20} more" if len(daily) > 20 else ""), "Flow results")
+        right = sum(" Right." in d for d in daily)
+        graded = sum(" Right." in d or " Wrong." in d for d in daily)
+        title = f"Option bets: {right} of {graded} right" if graded else "Option bets: results"
+        say("How each bet did one day later:\n" + "\n".join(f"- {d}" for d in daily[:20])
+            + (f"\n...and {len(daily) - 20} more" if len(daily) > 20 else ""), title)
     # 1-week results are saved up and sent together on Friday evening with the scorecard
-    S.put("week_queue", (S.get("week_queue") or []) + [d for d in done if "-> 1 week" in d])
+    S.put("week_queue", (S.get("week_queue") or []) + [d for d in done if " in 1 week" in d])
     now = now or now_et()
     week = now.strftime("%G-W%V")
     if now.weekday() == 4 and now.hour >= 17 and S.get("weekly_sent") != week and S.rows():
         S.put("weekly_sent", week)
         queued = S.get("week_queue") or []
         S.put("week_queue", [])
-        head = ("1-week results this week:\n" + "\n".join(queued[:25]) + "\n\n") if queued else ""
-        say(head + O.scorecard(S.rows()), "Flow weekly results")
+        head = ("One week later:\n" + "\n".join(f"- {d}" for d in queued[:25]) + "\n\n") if queued else ""
+        say(head + O.simple_scorecard(S.rows()), "Option bets: the week")
     B.log.info("flow log: %d alerts stored, %d results filled", len(S.rows()), len(done))
 
 

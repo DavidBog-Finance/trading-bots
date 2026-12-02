@@ -117,7 +117,7 @@ def collect(account: dict | None = None) -> dict:
                 "pf": None if card["profit_factor"] == float("inf") or not trades else round(card["profit_factor"], 2),
                 "avg": ci["mean"] if ci else None},
         "golive": golive,
-        "opens": [{"contract": R.contract_label(pos["symbol"]), "qty": pos["qty"], "entry": pos["entry"],
+        "opens": [{"contract": R.contract_label(pos["symbol"]), "root": pos.get("root"), "qty": pos["qty"], "entry": pos["entry"],
                    "last": pos.get("last_mark"), "stop": pos["stop"], "tp1": round(pos["entry"] * (1 + S.TP1), 2),
                    "tp2": round(pos["entry"] * (1 + S.TP2), 2), "setup": pos.get("setup"), "opened": pos.get("opened"),
                    "tp1_done": pos.get("tp1_done")} for pos in opens],

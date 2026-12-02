@@ -641,7 +641,7 @@ def test_half_day_summary_goes_out_after_the_early_close(world):
     r = runner.Runner(fc)
     r.close_today, r.close_day = time(13, 0), fri
     r.daily_summary(at("13:20", fri))                       # the last run may end long before 16:15
-    assert any("Weekly scorecard" in t for t, _ in sent)
+    assert any(t.startswith("Week wrap-up") for t, _ in sent)
     sent.clear()
     r2 = runner.Runner(fc)
     r2.st["summary_day"] = ""
@@ -804,10 +804,12 @@ def test_shadow_filters_flag_without_changing_anything():
     daily = [100 * (1.02 if i % 2 else 0.98) for i in range(20)]        # ~4% typical daily moves
     put = R.Signal("NVDA", "orb", "put", 100.0)
     sh = R.shadow_filters(put, at("12:00"), flat, daily, spy_up)
-    assert sh == {"lunch": True, "strict_puts": True, "vol_gate": True, "news_veto": False, "macro_day": False}
+    assert sh == {"lunch": True, "strict_puts": True, "vol_gate": True, "news_veto": False, "macro_day": False,
+                  "early": False}
     call = R.Signal("NVDA", "news", "call", 100.0)
     sh = R.shadow_filters(call, at("10:15"), bars([100, 103, 105]), [100, 100.5, 101] * 6, spy_up)
-    assert sh == {"lunch": False, "strict_puts": False, "vol_gate": False, "news_veto": True, "macro_day": False}
+    assert sh == {"lunch": False, "strict_puts": False, "vol_gate": False, "news_veto": True, "macro_day": False,
+                  "early": True}
     assert R.shadow_filters(R.Signal("NVDA", "news", "call", 1, extra={"also": ["orb"]}), at("10:15"),
                             bars([100, 103]), [], None)["news_veto"] is False
 
@@ -882,17 +884,17 @@ def test_phone_alert_format_is_clean_and_complete():
     assert R.contract_label("weird") == "weird"
     title, body = R.buy_alert("NVDA261127P00142000", 2, 3.05, 2.29, 0.25, 0.40, 0.80, "orb", "closed below the range low",
                               "A+", 0.62, "clean break with volume", "standard", "")
-    assert title == "BUY NVDA 142P 11/27" and title.isascii()
-    assert body.splitlines()[0] == "2 @ $3.05 = $610.00 (standard size)"
-    assert "Stop $2.29 (-25%)" in body and "Targets $4.27 (+40%) / $5.49 (+80%)" in body
-    assert "Opening-range breakout" in body and "Claude: A+, 62% win chance" in body
+    assert title == "BUY NVDA $142 put (Nov 27)" and title.isascii()
+    assert body.splitlines()[0] == "Bought 2 contracts at $3.05, cost $610.00."
+    assert "Stop loss $2.29: sells if it drops 25%." in body and "Takes profit at $4.27 (+40%) and $5.49 (+80%)." in body
+    assert "Opening-range breakout" in body and "Claude: grade A+, 62% chance to win" in body
     title, body, tags = R.sell_alert("AMZN261127P00235000", 2, 3.05, 2.10, -190.0, 610.0, "stop hit (-31%)", "1h 05m",
                                      1053.62, -291.0)
-    assert title == "SELL AMZN 235P 11/27 -31%" and tags == "x"
-    assert "P&L -$190.00 (-31%), held 1h 05m" in body and "Account $1,053.62, today -$291.00" in body
+    assert title == "SELL AMZN $235 put (Nov 27) -31%" and tags == "x"
+    assert body.startswith("Lost $190 (-31%) in 1h 05m.") and "Account: $1,053.62 (-$291.00 today)" in body
     assert R.sell_alert("X261127C00010000", 1, 1, 2, 100.0, 100.0, "tp")[2] == "white_check_mark"
     title, body = R.trim_alert("QQQ261127C00500000", 1, 2.00, 2.80, 1, 2.00)
-    assert title == "TRIM QQQ 500C 11/27 +40%" and "locked in +$80.00" in body and "breakeven $2.00" in body
+    assert title == "SOLD HALF QQQ $500 call (Nov 27) +40%" and "locked in +$80.00" in body and "($2.00)" in body
     now = datetime(2026, 11, 25, 16, 0, tzinfo=timezone.utc)
     assert R.held_for((now - timedelta(minutes=35)).isoformat(), now) == "35m"
     assert R.held_for((now - timedelta(minutes=125)).isoformat(), now) == "2h 05m"
@@ -907,7 +909,7 @@ def test_buy_and_sell_alerts_use_the_contract_label(world):
     r = runner.Runner(fc)
     r.tick()
     buys = [(t, m) for t, m in sent if t.startswith("BUY ")]
-    assert buys and buys[0][0].isascii() and " @ $" in buys[0][1]
+    assert buys and buys[0][0].isascii() and buys[0][1].startswith("Bought ")
 
 
 # ---------- quiet strategy tests and small safety fixes (2026-11-25) ----------
@@ -1227,7 +1229,9 @@ def test_after_close_claude_writes_lessons_once(world, monkeypatch):
     r.tick()
     assert len(calls) == 1 and {x["sym"]: x["fate"] for x in calls[0]["setups"]}["NVDA"] == "traded"
     assert store.get("lessons")[-1]["lessons"] == ["a", "b", "c"]
-    assert any(t == "Claude's notes" and "1. a" in m for t, m in sent)
+    wrap = [m for t, m in sent if t.startswith("Today")]
+    assert len(wrap) == 1 and "Claude's take: one breakout" in wrap[0] and "- a" in wrap[0]
+    assert not any(t in ("Claude's notes", "Setups today", "Daily summary") for t, _ in sent)   # one message now
     assert r.recent_lessons()[-1]["watch_tomorrow"] == "NVDA follow-through"
 
 
@@ -1333,7 +1337,7 @@ def test_your_pick_buys_with_the_normal_stop_and_exits(world, monkeypatch):
     assert p["setup"] == "manual" and p["root"] == "AMD" and p["stop"] == round(2.04 * 0.7, 2) and p["level"] is None
     assert "AMD" in store.get("manual_roots") and store.state()["trades_day"] == 1
     assert any(t.startswith("BUY AMD") for t, _ in sent)
-    assert any("Your pick" in b for _, b in sent)
+    assert any("You picked it" in b for _, b in sent)
     r.handle("buy", "buy AMD 150C 11/20 1k")                         # the same contract twice is refused
     assert len(log["buys"]) == 1 and any("already hold" in b for _, b in sent)
     # the same take-profit rule as the bot's own trades
@@ -1583,7 +1587,7 @@ def test_status_shows_the_spy_yardstick_from_saved_closes(world):
     with store.db() as con:
         con.execute("insert into trades(opened, closed, symbol, qty, pnl, cost, equity_before) values "
                     "('2026-11-17T15:00:00+00:00', '2026-11-17T16:00:00+00:00', 'X', 1, 50, 100, 1000)")
-    assert "holding SPY made +2.0%" in runner.Runner(fc).status_text()
+    assert "SPY is +2.0%" in runner.Runner(fc).status_text()
 
 
 def test_claude_writes_the_case_for_and_against_before_grading():
@@ -1851,3 +1855,71 @@ def test_replay_command_compares_a_changed_rule_and_restores_it(world, capsys):
     assert S.TP1 == old
     assert lines[0].startswith("Rules now") and lines[1].startswith("With TP1=0.25, filter lunch")
     assert M.replay(5, ["NOPE=1"]) == [] and M.replay(5, [], ["madeup"]) == []
+
+def test_plain_words_for_the_phone():
+    assert R.plain_contract("SPY261204P00736000") == "SPY $736 put (Dec 4)"
+    assert R.plain_money(52.4) == "made $52" and R.plain_money(-39) == "lost $39" and R.plain_money(0.2) == "broke even"
+    t = {"symbol": "SPY261204P00736000", "pnl": -39.0, "cost": 489.0, "kind": "setup_stop"}
+    assert R.plain_trade(t) == "SPY $736 put (Dec 4): lost $39 (-8%), because the stock turned against the setup."
+    ev = [{"kind": "setup", "text": ""}] * 11 + [{"kind": "BUY", "text": ""}] + \
+         [{"kind": "skip:claude", "text": ""}] * 5 + [{"kind": "skip:contract", "text": ""}] * 4
+    assert R.plain_setups(ev) == "Setups: 11 showed up, 1 traded. Skipped: Claude said no (5), no good option to buy (4)."
+    assert R.plain_setups([]) == ""
+    card = {"trades": 5, "win_rate": 0.4, "net": -21.0, "max_drawdown": 0.27}
+    assert R.plain_record(card) == "Record so far: 5 trades, 2 won, lost $21 after costs. Biggest drop from a high: 27%."
+    title, body = R.evening_wrap(979.0, 1018.0, [t], [], ev, card,
+                                 {"summary": "One loss.", "lessons": ["x", "y"], "watch_tomorrow": "z"})
+    assert title == "Today: lost $39" and title.isascii()
+    assert body.splitlines()[0] == "Account: $979.00 (-$39.00 today)"
+    assert "Claude's take: One loss." in body and "Tomorrow: z" in body and "dashboard" not in body
+    title, body = R.evening_wrap(None, None, [], [], [], card, None, friday=True, yardstick="Versus SPY.")
+    assert title == "Week wrap-up: no trades closed" and "Versus SPY." in body and "dashboard" in body
+    # nothing jargony in what the phone shows
+    for word in ("P&L", "DD", "profit factor", "OI", " @ "):
+        assert word not in body
+
+
+def test_the_same_problem_alert_is_not_repeated(world, monkeypatch):
+    fc, clock, feed, log, sent = world
+    alerts = []
+    monkeypatch.setattr(B, "alert", lambda m, title="": alerts.append(m))
+    r = runner.Runner(fc)
+    for px in (1.51, 1.52, 1.53):
+        r.problem(f"NVDA 190C 11/20: tried to sell (stop) but nothing filled. Stop re-placed at ${px:.2f}.")
+    assert len(alerts) == 1 and len([e for e in store.events() if e["kind"] == "problem"]) == 3
+    r.problem("Something else went wrong.")
+    assert len(alerts) == 2
+    ok, m = R.should_send({"k": 0.0}, "k", 1801.0)
+    assert ok and m["k"] == 1801.0
+
+
+def test_close_one_trade_by_stock(world):
+    fc, clock, feed, log, sent = world
+    assert R.parse_close("close NVDA 1k 4821", "4821") == "NVDA"
+    assert R.parse_close("close 1k 4821", "4821") is None and R.parse_close("close", "") is None
+    r = runner.Runner(fc)
+    r.tick()
+    r.handle("buy", "buy AMD 150C 11/20 1k")
+    assert sorted(p["root"] for p in store.positions()) == ["AMD", "NVDA"]
+    r.handle("close", "close amd 1k")
+    assert [p["root"] for p in store.positions()] == ["NVDA"] and ("AMD261120C00150000", 2) in log["sells"]
+    r.handle("close", "close TSLA 1k")
+    assert any("no open TSLA trade" in b for _, b in sent)
+    r.handle("close", "close 1k")
+    assert store.positions() == []
+
+
+def test_early_trades_are_tagged_and_reported_on_friday():
+    """2026-12-01, David said yes to the log-only test: are trades before 10:30 New York worse?"""
+    put = R.Signal("NVDA", "orb", "put", 100.0)
+    df = bars([100, 100.05, 100.0])
+    assert R.shadow_filters(put, at("10:00"), df, [], None)["early"] is True
+    assert R.shadow_filters(put, at("10:30"), df, [], None)["early"] is False
+    trades = [{"pnl": -60.0, "qty": 2, "shadow": json.dumps({"early": True})},
+              {"pnl": 100.0, "qty": 1, "shadow": json.dumps({"early": False})},
+              {"pnl": 5.0, "qty": 1, "shadow": "{}"}]                         # your picks carry no tag
+    line = R.early_line(trades, 6.0)
+    assert line == "Early trades (before 7:30 AM your time): 1, lost $72. Later trades: 1, made $94. Too few to judge yet."
+    assert R.early_line([], 6.0) == ""
+    _, body = R.evening_wrap(None, None, [], [], [], {"trades": 0}, None, friday=True, early=line)
+    assert line in body

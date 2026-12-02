@@ -175,7 +175,7 @@ const ago = iso => { const s = (Date.now() - new Date(iso)) / 1000; return s < 9
 function toast(msg){ const t=$('toast'); t.textContent=msg; t.style.display='block'; clearTimeout(t._h); t._h=setTimeout(()=>t.style.display='none', 3500); }
 function confirmBox(title, body){ return new Promise(res => { $('mTitle').textContent=title; $('mBody').textContent=body; $('modal').style.display='flex';
   const done = v => { $('modal').style.display='none'; res(v); }; $('mYes').onclick=()=>done(true); $('mNo').onclick=()=>done(false); }); }
-const SETUPS = {orb:'Opening-range breakout', pullback:'Trend pullback', news:'Strong news', recovered:'Recovered'};
+const SETUPS = {orb:'Opening-range breakout', pullback:'Trend pullback', news:'Strong news', recovered:'Recovered', manual:'Your pick'};
 const setupName = s => (s||'').split('+').map(x => SETUPS[x] || x).join(' + ');
 
 let D = null, TAB = store.get('p1k_tab') || 'overview';
@@ -228,13 +228,19 @@ function openTrade(){
 function openCard(o){
   const last=o.last??o.entry, ch=last/o.entry-1, lo=o.stop*0.97, hi=o.tp2*1.03, pos=v=>Math.max(9,Math.min(91,(v-lo)/(hi-lo)*100));
   return `<div class="card"><h3>Open trade <span class="r">${esc(setupName(o.setup))}</span></h3>
-   <div class="row" style="justify-content:space-between"><div><div style="font-size:18px;font-weight:700">${esc(o.contract)}</div><div class="muted small">${o.qty} contracts @ ${money(o.entry)} · opened ${esc(when(o.opened))}</div></div>
+   <div class="row" style="justify-content:space-between"><div><div style="font-size:18px;font-weight:700">${esc(o.contract)}</div><div class="muted small">${o.qty} contract${o.qty==1?'':'s'} at ${money(o.entry)} · opened ${esc(when(o.opened))}</div></div>
    <div style="text-align:right"><div style="font-size:18px;font-weight:700" class="${cls(ch)}">${pct(ch)}</div><div class="muted small">last ${money(last)}</div></div></div>
    <div class="lad"><div class="track"></div>
      <div class="mk" style="left:${pos(o.stop)}%">Stop ${money(o.stop)}<i></i></div><div class="mk" style="left:${pos(o.entry)}%">Entry<i></i></div>
      <div class="mk" style="left:${pos(o.tp1)}%">+${Math.round((o.tp1/o.entry-1)*100)}%<i></i></div><div class="mk" style="left:${pos(o.tp2)}%">+${Math.round((o.tp2/o.entry-1)*100)}%<i></i></div>
      <div class="now" style="left:${pos(last)}%"></div></div>
-   <div class="section-note">The stop rests at Alpaca. Prices are from the last update; live moves arrive in the alerts feed.</div></div>`;
+   <div class="section-note">The stop rests at Alpaca. Prices are from the last update; live moves arrive in the alerts feed.</div>
+   ${o.root&&D.control.control_topic?`<div class="btns" style="margin-top:12px;grid-template-columns:1fr"><button class="btn danger" data-cmd="close ${esc(o.root)}">Sell this ${esc(o.root)} trade</button></div>`:''}</div>`;
+}
+function freeCash(){
+  const A=D.account||{}, L=D.limits; if(!A.equity) return '';
+  const b=Math.min(A.equity*L.size, A.cash??A.equity);
+  return `<div class="muted small" style="margin-top:10px">Money for the next trade: <b>${money(b,0)}</b> (half the account, but never more than the free cash of ${money(A.cash??A.equity,0)}).</div>`;
 }
 function golive(){
   const rows=D.golive.map(g=>{ let v='–', w=0;
@@ -396,7 +402,7 @@ function vTrade(){
   if(CH.data) body=(CH.state==='loading'?`<div class="muted small" style="margin:12px 2px 0"><span class="spin"></span>Updating…</div>`:'')+chainCard();
   return `<div class="grid">
    <div class="card"><form class="srch" id="chainForm"><input id="chainSym" type="text" placeholder="Search a ticker, e.g. AMD" value="${esc(CH.sym||'')}" autocapitalize="characters" autocomplete="off" spellcheck="false" enterkeyhint="search"><button class="btn pri"${cmd}>Look up</button></form>
-    <div class="hscroll" style="margin-top:10px">${D.limits.watchlist.map(x=>`<button class="chip ${CH.sym===x?'on':''}" data-sym="${x}">${x}</button>`).join('')}</div></div>
+    <div class="hscroll" style="margin-top:10px">${D.limits.watchlist.map(x=>`<button class="chip ${CH.sym===x?'on':''}" data-sym="${x}">${x}</button>`).join('')}</div>${freeCash()}</div>
    ${body}
    <div class="card"><h3>Make a trade more likely <span class="r">today only</span></h3>
     <div class="muted small" style="margin:-4px 0 12px">Less picky still waits for a real setup and keeps every limit, size, stop and exit. It accepts wider spreads, thinner volume, a wider delta range, SPY moving the other way, and a Claude grade B. It ends at the close.</div>
@@ -440,13 +446,13 @@ function vControls(){
     <div class="muted small" style="margin:-4px 0 12px">Sent to the running bot, which reads them every 30 seconds during market hours. Replies arrive in the alerts feed and on your phone.</div>
     <div class="btns">
      <button class="btn" data-cmd="status"${cmd}>Status</button><button class="btn" data-cmd="pause"${cmd}>Pause new trades</button><button class="btn" data-cmd="resume"${cmd}>Resume</button>
-     <button class="btn danger" data-cmd="close"${cmd}>Sell open trade</button><button class="btn danger fill" data-cmd="kill"${cmd}>Kill: sell all, stop</button></div>
+     <button class="btn danger" data-cmd="close"${cmd}>Sell all open trades</button><button class="btn danger fill" data-cmd="kill"${cmd}>Kill: sell all, stop</button></div>
     ${c.control_topic?'':'<div class="section-note down">The CONTROL_TOPIC secret is not set, so phone commands are off.</div>'}</div>
    <div class="card"><h3>Any time <span class="r">GitHub actions</span></h3>
     <div class="muted small" style="margin:-4px 0 12px">Starts the options-agent workflow on GitHub. Works outside market hours too. Takes about a minute to start.</div>
     <div class="btns">
      <button class="btn pri" data-gh="run-now"${tok?'':' disabled'}>Start trading run</button><button class="btn" data-gh="scorecard"${tok?'':' disabled'}>Refresh this page</button>
-     <button class="btn" data-gh="status"${tok?'':' disabled'}>Status to phone</button><button class="btn danger" data-gh="close-trade"${tok?'':' disabled'}>Sell open trade</button>
+     <button class="btn" data-gh="status"${tok?'':' disabled'}>Status to phone</button><button class="btn danger" data-gh="close-trade"${tok?'':' disabled'}>Sell all open trades</button>
      <button class="btn danger fill" data-gh="kill"${tok?'':' disabled'}>Kill: sell all, stop</button></div>
     <div id="runs" class="section-note"></div>
     <details style="margin-top:12px"${tok?'':' open'}><summary class="small" style="cursor:pointer">${tok?'GitHub key saved on this phone · change':'Connect GitHub (one time, about 2 minutes)'}</summary>
@@ -490,14 +496,16 @@ async function loadRuns(){
 }
 async function sendCmd(c){
   const ct=D.control.control_topic; if(!ct) return;
-  if((c==='kill'||c==='close') && !await confirmBox(c==='kill'?'Kill the bot?':'Sell the open trade?', c==='kill'?'Sells everything at market and stops all new trades until you send Resume.':'Sells the open trade at market now.')) return;
+  const one=c.startsWith('close ')?c.slice(6):'';
+  if((c==='kill'||c.startsWith('close')) && !await confirmBox(c==='kill'?'Kill the bot?':one?`Sell your ${one} trade?`:'Sell all open trades?',
+     c==='kill'?'Sells everything at market and stops all new trades until you send Resume.':one?`Sells the ${one} option at market now. Other open trades are not touched.`:'Sells every open trade at market now.')) return;
   try{ const r=await fetch(`https://ntfy.sh/${encodeURIComponent(ct)}`,{method:'POST',body:`${c} 1k${D.control.pin?' '+D.control.pin:''}`});
        if(!r.ok) throw new Error(r.status); toast(`Sent "${c.split(' ')[0]}". The running bot acts within 30 seconds and answers with a phone alert.`); setTimeout(loadFeed, 40000); }
   catch(e){ toast('Could not send: '+e.message); }
 }
 async function runGh(a){
-  const names={'run-now':'Start a trading run','scorecard':'Refresh this page','status':'Status to phone','close-trade':'Sell the open trade?','kill':'Kill the bot?'};
-  if((a==='kill'||a==='close-trade') && !await confirmBox(names[a], a==='kill'?'Sells everything at market and stops all new trades. Send Resume later to restart.':'Sells the open trade at market now.')) return;
+  const names={'run-now':'Start a trading run','scorecard':'Refresh this page','status':'Status to phone','close-trade':'Sell all open trades?','kill':'Kill the bot?'};
+  if((a==='kill'||a==='close-trade') && !await confirmBox(names[a], a==='kill'?'Sells everything at market and stops all new trades. Send Resume later to restart.':'Sells every open trade at market now.')) return;
   try{ await gh('actions/workflows/options-agent.yml/dispatches',{method:'POST',body:JSON.stringify({ref:'main',inputs:{action:a}})});
        toast(a==='scorecard'?'Started. Reload this page in about 3 minutes.':'Started on GitHub. It begins in about a minute.'); setTimeout(loadRuns, 8000); }
   catch(e){ toast(e.message); }

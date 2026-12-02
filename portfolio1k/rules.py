@@ -305,7 +305,7 @@ def entry_block(st: dict, now: datetime, equity: float, deposits: float, open_co
         return "outside entry hours" if not start else f"outside hours for your own picks ({start} to 45 min before the close)"
     if today in fomc_days and between(now, "13:30", "14:30"):
         return "Fed decision window"
-    if st.get("pause_until") and today < st["pause_until"]:
+    if S.STREAK_PAUSE_DAYS and st.get("pause_until") and today < st["pause_until"]:
         return f"paused until {st['pause_until']} ({st.get('pause_why', '')})"
     day_start = st.get("day_start_equity") if st.get("day") == today else None
     if S.DAILY_LOSS and day_start and equity <= day_start * (1 - S.DAILY_LOSS):

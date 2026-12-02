@@ -1639,3 +1639,14 @@ def test_open_trade_is_still_managed_while_the_brake_is_on(world):
     clock["now"] = at("10:05")
     r.tick()
     assert log["sells"]
+
+
+def test_old_losing_streak_pause_is_cleared_when_the_pause_is_off(world):
+    """The 12/1 run (old code) set pause_until 2026-12-04 after 3 losses; with the pause off it must not block."""
+    fc, clock, feed, log, sent = world
+    store.save_state({"pause_until": "2026-12-04", "pause_why": "3 losses in a row", "loss_streak": 3})
+    assert R.entry_block(store.state(), at("10:30"), 1000, 1000, 0, set()) is None
+    r = runner.Runner(fc)
+    assert "pause_until" not in r.st and "pause_until" not in store.state()
+    r.tick()
+    assert log["buys"]

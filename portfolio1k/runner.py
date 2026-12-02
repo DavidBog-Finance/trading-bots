@@ -40,6 +40,10 @@ class Runner:
     def __init__(self, client=None):
         self.client = client or B.trading_client()
         self.st = store.state()
+        if not S.STREAK_PAUSE_DAYS and self.st.pop("pause_until", None):
+            # A losing-streak pause set before the pause was switched off (2026-12-01) must not keep blocking trades
+            self.st.pop("pause_why", None)
+            self.save()
         self.bars, self.daily = {}, {}
         self.last_cmd = 0.0
         self.last_news = 0.0

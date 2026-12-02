@@ -778,38 +778,36 @@ def _cap(text: str) -> str:
 def buy_alert(symbol: str, qty: int, price: float, stop: float, stop_pct: float, tp1: float, tp2: float,
               setup: str, note: str, grade: str, win_prob, reason: str, size: str, size_why: str = "") -> tuple:
     """(title, body) for a filled buy. Titles stay plain ASCII (HTTP headers)."""
-    lbl = contract_label(symbol)
-    claude = ("Your pick (Claude did not grade it)" if grade == "manual" else
-              f"Claude: {grade}" + (f", {float(win_prob):.0%} win chance" if win_prob is not None else ""))
-    lines = [f"{qty} @ ${price:.2f} = {fmt_money(price * qty * 100)} ({size} size)",
-             f"Stop ${stop:.2f} (-{stop_pct:.0%}), resting at Alpaca",
-             f"Targets ${price * (1 + tp1):.2f} (+{tp1:.0%}) / ${price * (1 + tp2):.2f} (+{tp2:.0%})",
-             f"Setup: {setup_name(setup)}. {_cap(_short(note, 110))}",
-             f"{claude}. {_short(reason)}" if grade != "manual" else claude]
-    if size_why:
-        lines.append(f"Standard size: {_short(size_why, 100)}")
-    return f"BUY {lbl}", "\n".join(lines)
+    claude = ("You picked it (Claude didn't grade it)." if grade == "manual" else
+              f"Claude: grade {grade}" + (f", {float(win_prob):.0%} chance to win" if win_prob is not None else "")
+              + f". {_short(reason)}")
+    lines = [f"Bought {qty} contract{'s' if qty != 1 else ''} at ${price:.2f}, cost {fmt_money(price * qty * 100)}.",
+             f"Stop loss ${stop:.2f}: sells if it drops {stop_pct:.0%}.",
+             f"Takes profit at ${price * (1 + tp1):.2f} (+{tp1:.0%}) and ${price * (1 + tp2):.2f} (+{tp2:.0%}).",
+             f"Why: {setup_name(setup)}. {_cap(_short(note, 110))}" if grade != "manual" else "Why: your pick.",
+             claude]
+    return f"BUY {plain_contract(symbol)}", "\n".join(lines)
 
 
 def sell_alert(symbol: str, qty: int, entry: float, price: float, pnl: float, cost: float, why: str,
                held: str = "", equity: float | None = None, day_pnl: float | None = None) -> tuple:
     """(title, body, tags) for a trade that is now fully closed. pnl covers every part of the trade."""
     pct = pnl / cost if cost else 0.0
-    lines = [f"{qty} @ ${price:.2f} (bought ${entry:.2f})",
-             f"P&L {fmt_signed(pnl)} ({pct:+.0%})" + (f", held {held}" if held else ""),
-             f"Why: {why}"]
+    lines = [f"{_cap(plain_money(pnl))} ({pct:+.0%})" + (f" in {held}" if held else "") + ".",
+             f"Sold {qty} at ${price:.2f} (bought at ${entry:.2f}).",
+             f"Why: {why}."]
     if equity:
-        lines.append(f"Account {fmt_money(equity)}" + (f", today {fmt_signed(day_pnl)}" if day_pnl is not None else ""))
+        lines.append(f"Account: {fmt_money(equity)}" + (f" ({fmt_signed(day_pnl)} today)" if day_pnl is not None else ""))
     tags = "white_check_mark" if pnl > 0 else "x" if pnl < 0 else "heavy_minus_sign"
-    return f"SELL {contract_label(symbol)} {pct:+.0%}", "\n".join(lines), tags
+    return f"SELL {plain_contract(symbol)} {pct:+.0%}", "\n".join(lines), tags
 
 
 def trim_alert(symbol: str, sold: int, entry: float, price: float, left: int, new_stop: float) -> tuple:
     """(title, body) for take profit 1: part of the trade sold, the rest rides with a breakeven stop."""
     gain = price / entry - 1 if entry else 0.0
-    body = (f"Sold {sold} @ ${price:.2f} (bought ${entry:.2f}), locked in {fmt_signed((price - entry) * sold * 100)}\n"
-            f"Holding {left}, stop moved to breakeven ${new_stop:.2f}")
-    return f"TRIM {contract_label(symbol)} {gain:+.0%}", body
+    body = (f"Sold {sold} at ${price:.2f} (bought at ${entry:.2f}) and locked in {fmt_signed((price - entry) * sold * 100)}.\n"
+            f"Still holding {left}. The stop is now at what you paid (${new_stop:.2f}), so the rest can't lose money.")
+    return f"SOLD HALF {plain_contract(symbol)} {gain:+.0%}", body
 
 
 def trade_line(t: dict) -> str:
@@ -900,6 +898,7 @@ SHADOW_FILTERS = {
     "later_expiry": "this week's options only: no single-stock contract 8-14 days out (added Dec 1)",
     "pricey_option": "skip when the option's implied volatility is 1.5x+ the stock's last 20 days of real moves",
     "loose_mode": "trades only the normal rules allow (no 'less picky' trades)",
+    "early": "no new entries before 10:30 New York, 7:30 AM Pacific (owner's test, Dec 1)",
 }
 
 
@@ -917,6 +916,7 @@ def shadow_filters(sig, now: datetime, df: pd.DataFrame, daily_closes, spy: pd.D
     out["vol_gate"] = bool(moves) and rng < 0.75 * (sum(moves) / len(moves))
     out["news_veto"] = sig.setup == "news" and not sig.extra.get("also")
     out["macro_day"] = now.date().isoformat() in S.MACRO_DAYS
+    out["early"] = now.time() < time(10, 30)
     return out
 
 
@@ -1536,3 +1536,151 @@ def shadow_table(trades: list, cost_per_contract: float = 0.0) -> list:
         out.append({"name": name, "rule": desc, "tested": len(blocked) + len(kept), "would_skip": len(blocked),
                     "skipped_net": round(sum(blocked), 2), "kept_net": round(sum(kept), 2)})
     return out
+
+
+# ---------- plain-words phone messages (2026-12-01, David: "simple, basic words, but gets the point across") ----------
+
+EXIT_WORDS = {"stop": "it hit the stop loss", "setup_stop": "the stock turned against the setup",
+              "tp1": "it hit the first profit target", "tp2": "it hit the profit target",
+              "trail": "it started giving back its gain, so the bot locked it in",
+              "time": "the bot sells before the close", "expiry": "the option was about to expire",
+              "manual": "you sold it", "kill": "the kill command", "unknown": "it closed outside the bot"}
+
+PLAIN_SKIPS = {"skip:claude": "Claude said no", "skip:contract": "no good option to buy",
+               "skip:spy": "the market was going the other way", "skip:size": "too expensive",
+               "skip:fill": "the order didn't fill", "skip:held": "already in that stock",
+               "skip:pricey": "the option was overpriced"}
+
+
+def plain_contract(symbol: str) -> str:
+    """'SPY261204P00736000' -> 'SPY $736 put (Dec 4)'."""
+    info = parse_occ(symbol)
+    if not info:
+        return symbol
+    e = info["expiry"]
+    return f"{info['root']} ${info['strike']:g} {info['direction']} ({e:%b} {e.day})"
+
+
+def plain_money(x: float) -> str:
+    """'made $52' / 'lost $39' / 'broke even'."""
+    if round(x) == 0:
+        return "broke even"
+    return f"{'made' if x > 0 else 'lost'} ${abs(x):,.0f}"
+
+
+def plain_record(card: dict) -> str:
+    if not card["trades"]:
+        return "Record so far: no closed trades yet."
+    wins = round(card["win_rate"] * card["trades"])
+    return (f"Record so far: {card['trades']} trades, {wins} won, {plain_money(card['net'])} after costs. "
+            f"Biggest drop from a high: {card['max_drawdown']:.0%}.")
+
+
+def plain_trade(t: dict) -> str:
+    """One closed trade: 'SPY $736 put (Dec 4): lost $39 (-8%). The stock turned against the setup.'"""
+    pct = t["pnl"] / t["cost"] if t.get("cost") else 0.0
+    why = EXIT_WORDS.get(t.get("kind") or "", "")
+    return f"{plain_contract(t['symbol'])}: {plain_money(t['pnl'] or 0)} ({pct:+.0%})" + (f", because {why}." if why else ".")
+
+
+def plain_open(p: dict) -> str:
+    last = p.get("last_mark", p["entry"])
+    return f"{plain_contract(p['symbol'])}, {p['qty']} contract{'s' if p['qty'] != 1 else ''}, {last / p['entry'] - 1:+.0%} so far"
+
+
+def plain_setups(events: list) -> str:
+    """'Setups: 11 showed up, 1 traded. Skipped: Claude said no (5), no good option to buy (4).' '' if none."""
+    seen = sum(e["kind"] == "setup" for e in events)
+    if not seen:
+        return ""
+    bought = sum(e["kind"] == "BUY" for e in events)
+    counts: dict = {}
+    for e in events:
+        if e["kind"].startswith("skip:"):
+            label = PLAIN_SKIPS.get(e["kind"], e["kind"][5:])
+            counts[label] = counts.get(label, 0) + 1
+    line = f"Setups: {seen} showed up, {bought} traded."
+    if counts:
+        line += " Skipped: " + ", ".join(f"{k} ({n})" for k, n in sorted(counts.items(), key=lambda kv: -kv[1])) + "."
+    return line
+
+
+def plain_yardstick(y: dict | None) -> str:
+    if not y:
+        return ""
+    d = y["start"]
+    verdict = "ahead of" if y["ahead"] >= 0 else "behind"
+    line = (f"Versus just holding SPY since {int(d[5:7])}/{int(d[8:10])}: we're {y['ours']:+.1%}, SPY is {y['spy']:+.1%}, "
+            f"so we're {verdict} it.")
+    return line + (" Too early to mean much." if y["days"] < 20 else "")
+
+
+def early_line(trades: list, cost_per_contract: float = 0.0) -> str:
+    """Friday line for the owner's test: trades made before 10:30 New York vs later ones, after costs."""
+    import json as _json
+    rows = []
+    for t in trades:
+        try:
+            sh = _json.loads(t.get("shadow") or "{}")
+        except (TypeError, ValueError):
+            sh = {}
+        if "early" in sh and t.get("pnl") is not None:
+            rows.append((bool(sh["early"]), t["pnl"] - cost_per_contract * (t.get("qty") or 0)))
+    if not rows:
+        return ""
+    e = [p for early, p in rows if early]
+    rest = [p for early, p in rows if not early]
+    return (f"Early trades (before 7:30 AM your time): {len(e)}, {plain_money(sum(e))}. "
+            f"Later trades: {len(rest)}, {plain_money(sum(rest))}."
+            + (" Too few to judge yet." if len(rows) < 20 else ""))
+
+
+def evening_wrap(equity: float | None, day_start: float | None, todays: list, opens: list, events: list,
+                 card: dict, notes: dict | None, friday: bool = False, yardstick: str = "", early: str = "") -> tuple:
+    """(title, body): the one evening message. Replaces 'Setups today', 'Daily summary' and 'Claude's notes'."""
+    day_pnl = sum(t.get("pnl") or 0 for t in todays)
+    title = ("Week wrap-up" if friday else "Today") + (f": {plain_money(day_pnl)}" if todays else ": no trades closed")
+    lines = []
+    if equity:
+        lines.append(f"Account: {fmt_money(equity)}" + (f" ({fmt_signed(equity - day_start)} today)" if day_start else ""))
+    if todays:
+        lines.append("Closed today:")
+        lines += [f"- {plain_trade(t)}" for t in todays]
+    if opens:
+        lines.append("Still open: " + "; ".join(plain_open(p) for p in opens) + ".")
+    setups = plain_setups(events)
+    if setups:
+        lines.append(setups)
+    lines.append(plain_record(card))
+    if friday:
+        lines += [x for x in (yardstick, early) if x]
+    if notes:
+        lines += ["", "Claude's take: " + str(notes.get("summary") or "").strip()]
+        lines += [f"- {x}" for x in (notes.get("lessons") or [])[:3]]
+        if notes.get("watch_tomorrow"):
+            lines.append("Tomorrow: " + notes["watch_tomorrow"])
+    if friday:
+        lines += ["", "All the detailed numbers are on your dashboard."]
+    return title, "\n".join(lines)
+
+
+def should_send(sent: dict, key: str, now_ts: float, quiet_s: float = 1800) -> tuple:
+    """(send?, updated sent map). The same problem alert is sent at most once per quiet_s seconds, so a
+    retry every 15 seconds doesn't buzz the phone every 15 seconds. Old keys are dropped after a day."""
+    sent = {k: t for k, t in (sent or {}).items() if now_ts - t < 86400}
+    if key in sent and now_ts - sent[key] < quiet_s:
+        return False, sent
+    sent[key] = now_ts
+    return True, sent
+
+
+def parse_close(text: str, pin: str = "") -> str | None:
+    """'close NVDA 1k 4821' -> 'NVDA'; 'close 1k' -> None (close everything)."""
+    words = (text or "").split()
+    low = [w.lower() for w in words]
+    if "1k" in low:
+        words = words[:low.index("1k")]
+    for w in words[1:]:
+        if w.isalpha() and w.lower() not in ("all", "close") and not (pin and w.lower() == pin.lower()):
+            return w.upper()
+    return None

@@ -30,7 +30,8 @@ A+/A/B before it is placed. Before grading it writes the best case for the trade
   download the artifact and put both files in `logs/` on the computer before installing.
 
 ## Commands
-- Phone (ntfy, CONTROL_TOPIC): `status`, `help`, `pause`, `resume`, `close`, `kill`, `nofull`, `full` (" 1k" optional).
+- Phone (ntfy, CONTROL_TOPIC): `status`, `help`, `pause`, `resume`, `close` (all open trades) or `close NVDA`
+  (just that stock's trade; the dashboard has a Sell button on each open trade), `kill`, `nofull`, `full` (" 1k" optional).
   If the secret `CONTROL_PIN` is set, every command except `status` and `help` must include it: `kill 1k 4821`.
   Commands older than 10 minutes are ignored, so an old message can never be replayed.
   On GitHub they are read while a run is active (market hours); outside those hours use the buttons.
@@ -86,24 +87,28 @@ average result for each Claude grade (A+, A, B, rules only), so you can see whet
 
 ## Phone alerts
 
-Every alert names the contract the same way: ticker, strike, C or P, expiration (e.g. `NVDA 142P 11/27`).
+Plain words since 2026-12-01 (owner's ask: no clump of acronyms, no repeats). Every alert names the contract
+the same way: ticker, strike, call or put, expiration (e.g. `NVDA $142 put (Nov 27)`).
 
 | Alert | Title | Body |
 | --- | --- | --- |
-| Buy filled | `BUY NVDA 142P 11/27` | contracts @ price = cost, stop, targets, setup, Claude's grade and win chance |
-| Take profit 1 | `TRIM NVDA 142P 11/27 +41%` | sold @ price, profit locked in, what is left, breakeven stop |
-| Trade closed | `SELL NVDA 142P 11/27 -26%` | contracts @ price (bought at), P&L $ and %, time held, why, account and today's P&L |
-| Problem | `Needs attention` | what went wrong and what the bot did about it |
-| Daily / weekly | `Daily summary`, `Weekly scorecard` | trades closed today, account, open trade, record, costs, grades |
+| Buy filled | `BUY NVDA $142 put (Nov 27)` | contracts and cost, stop loss, profit targets, why, Claude's grade and chance to win |
+| Half sold | `SOLD HALF NVDA $142 put (Nov 27) +41%` | what was sold, profit locked in, what is left, stop moved to the entry price |
+| Trade closed | `SELL NVDA $142 put (Nov 27) -26%` | made or lost $ and %, time held, prices, why, account and today's change |
+| Problem | `Needs attention` | what went wrong and what the bot did. The same alert repeats at most once per 30 minutes |
+| Evening | `Today: lost $39`, Friday `Week wrap-up: ...` | ONE message: account, trades closed, still open, setups and why they were skipped, record, Claude's take and lessons. Replaces "Setups today", "Daily summary" and "Claude's notes". Friday adds the SPY comparison; the detailed numbers are on the dashboard |
+
+The `status` command answers in the same plain words. The scorecard button on GitHub still prints every number.
 
 Green circle = buy, check mark = win, red X = loss, warning sign = problem. Paper alerts carry a small
 "paper" label; live alerts start with "LIVE".
 
 ## Near-miss report
 
-After the close (4:15 pm New York), on any day a setup fired, your phone gets "Setups today":
-how many setups fired, how many became trades, why the others were skipped (SPY against it, no good
-contract, Claude said no, too expensive, not filled) and a few examples. It shows whether the bot is too picky.
+After the close (4:15 pm New York), on any day a setup fired, the evening message says how many setups
+showed up, how many became trades, and why the others were skipped (Claude said no, no good option to buy,
+the market going the other way, too expensive, already in that stock, not filled). It shows whether the bot is
+too picky. `R.near_miss` still builds the longer version with examples for the logs.
 
 ## Honest paper results
 
@@ -165,7 +170,7 @@ starts and pings `/fail` if the run fails, so healthchecks.io can warn you when 
   data points a day instead of one trade, so it shows which setups, names and times work within weeks. The
   scorecard button and the Friday scorecard print it.
 - **Claude's notes after the close:** Claude reads the day (trades, skipped setups, the scoreboard, trades it
-  said no to) and writes 3 short lessons, sent to your phone as "Claude's notes". The next morning's game plan
+  said no to) and writes 3 short lessons in plain words, sent inside the evening message. The next morning's game plan
   and every trade review see the latest lessons. Text only: Claude still never places orders or changes limits.
 - **More facts for Claude's grade:** today's volume on the last bar vs normal, the option's implied volatility
   vs the stock's last 20 days of real moves, days to expiry, the scoreboard for this setup and this name, and
@@ -200,6 +205,10 @@ starts and pings `/fail` if the run fails, so healthchecks.io can warn you when 
   delta 0.30-0.65, spreads up to 10% of the mid (ETFs 4%), open interest 100+ (or 25+ with 200+ traded today),
   volume 100+, SPY moving the other way, and a Claude grade B (`P1K_LOOSE_*`). It never forces a trade. Trades it
   takes only because of it are flagged as the `loose_mode` filter test, so you can see if they pay.
+- **Early-trade test (2026-12-01, log only):** every bot trade is tagged `early` when it opens before 10:30 New
+  York (7:30 AM Pacific), because Claude's notes found the first 45 minutes weaker. The Friday message compares
+  early and later trades after costs. Nothing about entries changes; a later start would be the owner's call after
+  about 20 tagged trades.
 - **"Trade a specific option" (phone `buy NVDA 142P 12/5 1k <PIN>`, add `qty 2` to cap contracts; dashboard form):**
   the running bot buys your pick at a limit near the ask with the normal 50% size and then manages it with exactly
   the same stop, take-profits, trailing stop and end-of-day exits as its own trades. Claude does not grade it and

@@ -46,7 +46,9 @@ Then grade it, weighing both. If the case against is about as strong as the case
   A   a good, normal setup
   B   marginal: something argues against it (choppy tape, news against it, late in the move)
 take=false for B or anything you would not put real money on. Be strict: skipping is cheap,
-bad trades are not. reason: at most 30 words, written for the account owner.
+bad trades are not. reason: at most 30 words, written for the account owner in plain everyday words, the way
+you'd explain it to a friend: no abbreviations or trading jargon (not VWAP, OI, IV, ORB, R/R; say "today's average
+price", "the option is expensive", "the early breakout").
 win_prob: your honest probability (0-1) that this trade ends with a profit under the code's exit rules
 (stop -30%, half off at +40%, rest at +80% or the trailing/time exits). It is scored against outcomes,
 so do not round toward 0.5 or 1 - be calibrated.
@@ -96,10 +98,13 @@ fired and what happened to them (skipped by contract filters, by you, by SPY, or
 (how far the stock moved the setup's way 1 hour later and by the close), and trades you said no to, followed on
 paper. Write exactly 3 short lessons (at most 25 words each) that should change how you grade setups tomorrow,
 each backed by a number from the input. Say plainly when the sample is too small to mean anything.
-watch_tomorrow: one sentence. Do not invent facts not in the input."""
+watch_tomorrow: one sentence. Do not invent facts not in the input.
+The owner reads this on a phone and is not a trader: use plain everyday words and short sentences. No abbreviations
+or jargon (no VWAP, OI, IV, ORB, m30/m60, "B-grade"): say "today's average price", "the early breakout", "setups you
+rated so-so", "an hour later"."""
 
 LESSONS_SCHEMA = {"type": "object", "additionalProperties": False, "required": ["summary", "lessons", "watch_tomorrow"],
-                  "properties": {"summary": {"type": "string", "description": "the day in at most 40 words"},
+                  "properties": {"summary": {"type": "string", "description": "the day in at most 30 plain words"},
                                  "lessons": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 3},
                                  "watch_tomorrow": {"type": "string"}}}
 

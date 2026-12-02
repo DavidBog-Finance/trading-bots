@@ -82,7 +82,7 @@ Each run stops at 330 minutes so the "Save memory" step always has time to run.
 
 - **Claude's filter suggestions**: after the close Claude may suggest switching ONE logged filter (lunch, strict_puts,
   vol_gate, news_veto, macro_day) on or off. Code drops a suggestion the trade log doesn't back (on: 20+ trades logged
-  and the trades it would have skipped lost money). You get a phone alert; `yes 1k <PIN>` applies it, `no 1k` skips
+  and the trades it would have skipped lost money). It shows up in the evening message; `yes 1k <PIN>` applies it, `no 1k` skips
   it, `nofilters 1k <PIN>` switches every suggested filter off. Switched-on filters are checked before Claude is asked.
 - **Odds check**: at each buy, the chance of +40% before -30% from the option's own implied volatility (a simple
   random-walk model) is logged and shown in the buy alert, and the scorecard compares it with Claude's win chance.

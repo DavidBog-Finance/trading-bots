@@ -1943,6 +1943,8 @@ def evening_wrap(equity: float | None, day_start: float | None, todays: list, op
         lines += [f"- {x}" for x in (notes.get("lessons") or [])[:3]]
         if notes.get("watch_tomorrow"):
             lines.append("Tomorrow: " + notes["watch_tomorrow"])
+        if notes.get("suggestion"):
+            lines += ["", notes["suggestion"]]
     if friday:
         lines += ["", "All the detailed numbers are on your dashboard."]
     return title, "\n".join(lines)

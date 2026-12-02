@@ -1682,7 +1682,7 @@ def test_jumpy_stock_buys_fewer_contracts_and_says_why(world, monkeypatch):
     monkeypatch.setattr(data, "daily_closes", lambda syms: {"NVDA": _jumpy_closes()})   # ~64% a year
     runner.Runner(fc).tick()
     assert log["buys"] == [("NVDA261120C00190000", 3)]                              # $1,000 x 0.7 / $208 = 3 (not 4)
-    assert any("Size 70% of normal" in m for t, m in sent if t.startswith("BUY"))
+    assert any("Smaller bet (70% of normal)" in m for t, m in sent)
 
 
 def test_odds_check_is_a_sane_probability():
@@ -1711,7 +1711,7 @@ def test_trade_logs_the_odds_check_and_the_alert_shows_it(world, monkeypatch):
     with store.db() as con:
         ctx = json.loads(con.execute("select context from trades").fetchone()["context"])
     assert 0 < ctx["odds_win"] < 1 and ctx["size_mult"] == 1.0
-    assert any("Odds check" in m for t, m in sent if t.startswith("BUY"))
+    assert any("Win chance from the option's price" in m for t, m in sent)
 
 
 def test_lock_in_test_arms_at_plus_20_and_notes_a_fall_back_to_entry():
@@ -1764,10 +1764,12 @@ def test_you_say_yes_and_the_filter_blocks_new_entries(world, monkeypatch):
              [{"pnl": 20, "qty": 1, "shadow": json.dumps({"news_veto": False})}] * 14
     r = runner.Runner(fc)
     monkeypatch.setattr(store, "closed_trades", lambda: trades)
-    r.offer_proposal({"change": "turn_on", "filter": "vol_gate", "why": "no data"}, "2026-11-18")
+    assert r.offer_proposal({"change": "turn_on", "filter": "vol_gate", "why": "no data"}, "2026-11-18") == ""
     assert store.get("proposal") is None                                             # no evidence: not offered
-    r.offer_proposal({"change": "turn_on", "filter": "news_veto", "why": "news-only trades lost"}, "2026-11-18")
-    assert "Claude suggests a filter change" in [t for t, _ in sent]
+    text = r.offer_proposal({"change": "turn_on", "filter": "news_veto", "why": "news-only trades lost"}, "2026-11-18")
+    assert "Claude suggests a change" in text and "yes 1k" in text
+    _, body = R.evening_wrap(None, None, [], [], [], {"trades": 0}, {"summary": "ok", "suggestion": text})
+    assert text in body
     r.handle("yes")
     assert store.get("filters_on") == ["news_veto"] and store.get("proposal") is None
     monkeypatch.setattr(R, "shadow_filters", lambda *a, **k: {"news_veto": True})
@@ -1797,10 +1799,10 @@ def test_nightly_review_offers_claudes_suggestion(world, monkeypatch):
     monkeypatch.setattr(brain, "lessons", lambda payload: {"summary": "ok", "lessons": ["a"], "watch_tomorrow": "b",
                                                            "proposal": {"change": "turn_on", "filter": "lunch", "why": "x"}})
     seen = []
-    monkeypatch.setattr(runner.Runner, "offer_proposal", lambda self, prop, day: seen.append(prop))
+    monkeypatch.setattr(runner.Runner, "offer_proposal", lambda self, prop, day: seen.append(prop) or "SUGGESTION")
     r.st["summary_day"] = DAY.isoformat()
-    r.daily_review(at("16:20"))
-    assert seen and seen[0]["filter"] == "lunch"
+    out = r.daily_review(at("16:20"))
+    assert seen and seen[0]["filter"] == "lunch" and out["suggestion"] == "SUGGESTION"
 
 
 def test_prices_are_recorded_for_replay(world):

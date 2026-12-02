@@ -134,19 +134,21 @@ class Runner:
             B.log.info("[1k] price recorder failed: %s", e)
 
     # ---------- filter suggestions from the nightly review (you answer yes/no) ----------
-    def offer_proposal(self, prop: dict | None, today: str):
+    def offer_proposal(self, prop: dict | None, today: str) -> str:
+        """Keeps Claude's suggestion waiting for your yes/no and returns it in plain words for the evening
+        message ('' when there is none or the trade log doesn't back it)."""
         enabled = store.get("filters_on") or []
         ok, why = R.valid_proposal(prop, store.closed_trades(), enabled, S.REAL_COST_PER_CONTRACT, S.PROPOSAL_MIN_TRADES)
         if not ok:
             if prop and prop.get("change") in ("turn_on", "turn_off"):
                 B.log.info("[1k] Claude's suggestion ignored: %s", why)
-            return
+            return ""
         f, on = prop["filter"], prop["change"] == "turn_on"
         store.put("proposal", {"day": today, "filter": f, "on": on, "why": prop.get("why", ""), "evidence": why})
-        self.notify(f"Claude suggests turning {'ON' if on else 'OFF'} the '{f}' filter: {R.SHADOW_FILTERS.get(f, f)}.\n"
-                    f"Why: {prop.get('why', '')[:200]}\nEvidence: {why}.\n"
-                    f"Reply 'yes 1k' to do it or 'no 1k' to skip. Nothing changes without your yes.",
-                    "Suggestion", title="Claude suggests a filter change", tags="bulb")
+        store.event("suggestion", f"{'on' if on else 'off'} {f}: {why}")
+        return (f"Claude suggests a change: {'start' if on else 'stop'} using the rule \"{R.SHADOW_FILTERS.get(f, f)}\". "
+                f"Why: {prop.get('why', '')[:200]} Proof so far: {why}. "
+                f"Reply 'yes 1k' to do it or 'no 1k' to skip it. Nothing changes without your yes.")
 
     def answer_proposal(self, yes: bool):
         prop = store.get("proposal")
@@ -845,9 +847,9 @@ class Runner:
                                   review.get("win_prob"), review["reason"], tier,
                                   tier_why if tier == "standard" and review["grade"] == "A+" else "")
         if mult < 1:
-            body += f"\nSize {mult:.0%} of normal: {sig.symbol} has been moving more than usual."
+            body += f"\nSmaller bet ({mult:.0%} of normal): {sig.symbol} has been jumpy lately."
         if context.get("odds_win") is not None:
-            body += f"\nOdds check (from the option's price): {context['odds_win']:.0%} win chance."
+            body += f"\nWin chance from the option's price alone: {context['odds_win']:.0%}."
         self.notify(body, "BUY", title=title, tags="green_circle")
         return True
 
@@ -1114,7 +1116,7 @@ class Runner:
         store.put("lessons", hist[-20:])
         store.event("lessons", json.dumps(out)[:1900])
         try:
-            self.offer_proposal(out.get("proposal"), today)
+            out["suggestion"] = self.offer_proposal(out.get("proposal"), today)
         except Exception as e:
             B.log.info("[1k] filter suggestion failed: %s", e)
         return out   # sent inside the evening wrap-up

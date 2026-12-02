@@ -138,6 +138,22 @@ PRICEY_MIN_EACH = int(_f("PRICEY_MIN_EACH", 5))          # and at least this man
 ERROR_BRAKE_N = int(_f("ERROR_BRAKE_N", 5))
 ERROR_BRAKE_WINDOW_MIN = _f("ERROR_BRAKE_WINDOW_MIN", 5)
 ERROR_BRAKE_QUIET_MIN = _f("ERROR_BRAKE_QUIET_MIN", 15)
+# Size by how jumpy the stock is: a stock whose last 20 days moved more than VOL_TARGET (annualised) gets a
+# smaller budget, never below VOL_SIZE_FLOOR of normal, and never so small that a trade the normal budget could
+# afford is skipped (it then buys 1 contract). Calmer names (SPY, QQQ) keep the full size. P1K_VOL_SIZE=false turns it off.
+VOL_SIZE = _b("VOL_SIZE", True)
+VOL_TARGET = _f("VOL_TARGET", 0.35)
+VOL_SIZE_FLOOR = _f("VOL_SIZE_FLOOR", 0.7)
+# Lock-in test (log only): what if the stop moved to breakeven once a trade was up LOCK_ARM, before the +40% trim?
+LOCK_ARM = _f("LOCK_ARM", 0.20)
+# Price recorder for the replay tool: quotes for up to RECORD_MAX contracts every 2 minutes, kept RECORD_DAYS (about 40 MB).
+RECORD = _b("RECORD", True)
+RECORD_MAX = int(_f("RECORD_MAX", 30))
+RECORD_EVERY_SEC = _f("RECORD_EVERY_SEC", 120)
+RECORD_DAYS = int(_f("RECORD_DAYS", 60))
+# Filters Claude may suggest switching on or off after the close (you answer yes/no on the phone).
+PROPOSABLE_FILTERS = ["lunch", "strict_puts", "vol_gate", "news_veto", "macro_day"]
+PROPOSAL_MIN_TRADES = int(_f("PROPOSAL_MIN_TRADES", 20))
 # Setup scoreboard: every setup is scored on the stock 30 and 60 minutes later and at the close.
 SCOREBOARD_KEEP = int(_f("SCOREBOARD_KEEP", 4000))
 # Password for the phone dashboard (GitHub secret DASHBOARD_PASSWORD). The page is encrypted with it.

@@ -167,6 +167,15 @@ def option_quote(symbol: str) -> tuple[float, float, datetime | None]:
     return float(q.bid_price or 0), float(q.ask_price or 0), q.timestamp
 
 
+def option_quotes(symbols: list) -> dict:
+    """{occ: (bid, ask)} for many contracts in one request (the replay price recorder)."""
+    if not symbols:
+        return {}
+    snaps = _options().get_option_snapshot(OptionSnapshotRequest(symbol_or_symbols=list(symbols), feed=option_feed()))
+    return {s: (float(v.latest_quote.bid_price or 0), float(v.latest_quote.ask_price or 0))
+            for s, v in snaps.items() if v and v.latest_quote}
+
+
 def earnings_dates(symbols: list, today: date, days: int = 10) -> dict:
     """Next earnings date per watchlist stock from Nasdaq's public calendar. If the calendar can't
     be read, single stocks are marked unknown (None in the dict) and the runner skips them that day."""

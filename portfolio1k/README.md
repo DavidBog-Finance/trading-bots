@@ -78,6 +78,26 @@ Each run stops at 330 minutes so the "Save memory" step always has time to run.
   each way). Open trades are still managed and their stops rest at Alpaca. `resume 1k` clears it at once.
   `P1K_ERROR_BRAKE_N`, `P1K_ERROR_BRAKE_WINDOW_MIN`, `P1K_ERROR_BRAKE_QUIET_MIN`.
 
+## Second batch (Dec 2026)
+
+- **Claude's filter suggestions**: after the close Claude may suggest switching ONE logged filter (lunch, strict_puts,
+  vol_gate, news_veto, macro_day) on or off. Code drops a suggestion the trade log doesn't back (on: 20+ trades logged
+  and the trades it would have skipped lost money). It shows up in the evening message; `yes 1k <PIN>` applies it, `no 1k` skips
+  it, `nofilters 1k <PIN>` switches every suggested filter off. Switched-on filters are checked before Claude is asked.
+- **Odds check**: at each buy, the chance of +40% before -30% from the option's own implied volatility (a simple
+  random-walk model) is logged and shown in the buy alert, and the scorecard compares it with Claude's win chance.
+  It never decides anything.
+- **Jumpy stocks bet a bit less**: a stock whose last 20 days moved more than 35% a year gets 35%/its move of the
+  normal budget, never under 70%, and never so little that a trade the normal budget could afford is skipped
+  (it then buys 1 contract). SPY/QQQ-like names keep the full size. `P1K_VOL_SIZE=false` turns it off.
+- **Lock-in test (log only)**: notes trades that were up +20% before the +40% trim and then fell back to the entry
+  price; the Friday report says whether a breakeven stop at +20% would have helped.
+- **Price recorder and replay**: while trading, the bot saves today's 5-minute bars, every option chain a setup looked
+  at, and quotes every 2 minutes for up to 30 near-the-money contracts plus open trades (kept 60 days, about 40 MB).
+  `python -m portfolio1k replay --set TP1=0.3 --filter lunch` (or Actions > options-agent > replay, with the options in
+  the text box) reruns saved days with today's rules and with the change, and prints both. It replays the opening
+  breakout and pullback setups only, without Claude's grade or a cash limit, so use it to compare rule changes.
+
 ## Cost log and grade report card
 
 Every trade records the bid, ask and fill at entry and exit, the feed, slippage versus the mid and estimated

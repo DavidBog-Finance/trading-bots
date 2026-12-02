@@ -1,5 +1,5 @@
 """python -m portfolio1k run [--max-minutes N] | once | status | scorecard | probe [--symbols A,B] | dashboard --out DIR
-| kill | more-today"""
+| kill | more-today | replay [--days N] [--set KEY=VALUE ...] [--filter NAME ...]"""
 import argparse
 import os
 import sys
@@ -49,9 +49,75 @@ def probe(symbols: list | None = None):
                   + (f"PASS {pick['symbol']}" if pick else f"nearest miss: {why.get('_closest', '-')}"))
 
 
+def replay(days: int = 20, sets: list | None = None, filters: list | None = None) -> list:
+    """Rerun the last `days` recorded days with today's rules, and again with the changes in `sets`
+    (settings, e.g. TP1=0.3) and `filters` (logged filters switched on). Prints both. Places no orders."""
+    import pandas as pd
+    from datetime import date as _date
+    from zoneinfo import ZoneInfo
+    et = ZoneInfo("America/New_York")
+    saved = store.recorded_days()[-days:]
+    if not saved:
+        print("No recorded days yet: the bot saves prices while it trades, so the first replay works after a session.")
+        return []
+
+    def run_all() -> dict:
+        out = []
+        for d in saved:
+            rows, daily_rows, chains, quotes = store.day_prices(d)
+            bars = {}
+            for sym, rs in rows.items():
+                df = pd.DataFrame(rs)
+                df.index = pd.to_datetime(df["ts"].tolist(), utc=True).tz_convert(et)
+                bars[sym] = df[["open", "high", "low", "close", "volume"]]
+            daily = {sym: [c for _, c in v] for sym, v in daily_rows.items()}
+            out.append(R.replay_day(_date.fromisoformat(d), bars, daily, chains, quotes, filters if variant else []))
+        return R.replay_summary(out)
+
+    bad = [f for f in filters or [] if f not in R.SHADOW_FILTERS]
+    if bad:
+        print(f"unknown filter {', '.join(bad)}; choose from {', '.join(R.SHADOW_FILTERS)}")
+        return []
+    changes = {}
+    for kv in sets or []:
+        k, _, v = kv.partition("=")
+        k = k.strip().upper()
+        if not hasattr(S, k):
+            print(f"unknown setting {k}; see portfolio1k/settings.py")
+            return []
+        old = getattr(S, k)
+        changes[k] = (old, type(old)(v) if isinstance(old, (int, float)) and not isinstance(old, bool) else v)
+    lines = []
+    variant = False
+    base = run_all()
+    lines.append(R.replay_line("Rules now", base))
+    if changes or filters:
+        variant = True
+        try:
+            for k, (_, new) in changes.items():
+                setattr(S, k, new)
+            alt = run_all()
+        finally:
+            for k, (old, _) in changes.items():
+                setattr(S, k, old)
+        name = ", ".join([f"{k}={new}" for k, (_, new) in changes.items()] + [f"filter {f}" for f in filters or []])
+        lines.append(R.replay_line(f"With {name}", alt))
+    lines.append("Skipped setups (rules now): " + (", ".join(f"{k} {v}" for k, v in base["skipped"].items()) or "none"))
+    lines.append("Replay: orb and pullback setups only; Claude's grade and news setups are not replayed, cash is not "
+                 "limited, and days with few saved quotes lean on estimates. Use it to compare rule changes, not as a forecast.")
+    for x in lines:
+        print(x)
+    return lines
+
+
 def main():
     ap = argparse.ArgumentParser(prog="portfolio1k")
-    ap.add_argument("cmd", choices=["run", "once", "status", "scorecard", "probe", "dashboard", "kill", "more-today"])
+    ap.add_argument("cmd", choices=["run", "once", "status", "scorecard", "probe", "dashboard", "kill", "more-today",
+                                    "replay"])
+    ap.add_argument("--days", type=int, default=20, help="replay: how many recorded days")
+    ap.add_argument("--set", action="append", default=[], help="replay: a setting to change, e.g. --set TP1=0.3")
+    ap.add_argument("--filter", action="append", default=[], help="replay: a logged filter to switch on, e.g. lunch")
+    ap.add_argument("--args", default="", help="replay: all replay options as one string (GitHub button)")
     ap.add_argument("--symbols", default="", help="probe: comma-separated names to check instead of the watchlist")
     ap.add_argument("--out", default="_site", help="dashboard: folder to write index.html into")
     ap.add_argument("--max-minutes", type=float, default=None,
@@ -70,6 +136,20 @@ def main():
         print("Trade funnel (setups -> trades):")
         for line in R.funnel_report(store.all_events()):
             print(" ", line)
+        return
+    if a.cmd == "replay":
+        import shlex
+        extra = shlex.split(a.args)
+        sets, filters, days = list(a.set), list(a.filter), a.days
+        for i, w in enumerate(extra):
+            nxt = extra[i + 1] if i + 1 < len(extra) else ""
+            if w == "--set" and nxt:
+                sets.append(nxt)
+            elif w == "--filter" and nxt:
+                filters.append(nxt)
+            elif w == "--days" and nxt.isdigit():
+                days = int(nxt)
+        replay(days, sets, filters)
         return
     if a.cmd == "probe":
         probe([x.strip().upper() for x in a.symbols.split(",") if x.strip()] or None)

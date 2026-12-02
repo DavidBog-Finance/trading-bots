@@ -6,13 +6,15 @@
      and the full-port rules. If Claude is unavailable, setups 1 and 2 still trade at standard size.
   3. News scoring (news.py) feeds setup 3.
   4. After the close: reviews the day (trades, skipped setups, the setup scoreboard) and writes 3 short
-     lessons. The next game plan and trade reviews see the latest lessons. Text only: it changes no rule."""
+     lessons. The next game plan and trade reviews see the latest lessons. It may also suggest switching one
+     logged filter on or off; code checks the evidence and only you can say yes (phone). It changes no rule itself."""
 import json
 
 import broker as B
 import claude_client as CC
 import config as C
 import state as global_state
+from portfolio1k import settings as S
 
 PLAN_SYSTEM = """You are the pre-market analyst for a small options day-trading account that buys 2-7 day
 calls or puts on this watchlist only. You are given overnight and recent headlines with scores.
@@ -96,12 +98,24 @@ fired and what happened to them (skipped by contract filters, by you, by SPY, or
 (how far the stock moved the setup's way 1 hour later and by the close), and trades you said no to, followed on
 paper. Write exactly 3 short lessons (at most 25 words each) that should change how you grade setups tomorrow,
 each backed by a number from the input. Say plainly when the sample is too small to mean anything.
-watch_tomorrow: one sentence. Do not invent facts not in the input."""
+watch_tomorrow: one sentence. Do not invent facts not in the input.
+proposal: you may suggest switching ONE logged filter on or off (the owner answers yes/no on the phone; code checks
+the evidence and drops a suggestion it doesn't support). Only suggest turning a filter on when filter_tests shows
+it logged on 20+ trades and the trades it would have skipped lost money; suggest turning one off (filters_on) when
+it is clearly blocking winners. Otherwise change="none". why: at most 30 words, with the numbers."""
 
-LESSONS_SCHEMA = {"type": "object", "additionalProperties": False, "required": ["summary", "lessons", "watch_tomorrow"],
+LESSONS_SCHEMA = {"type": "object", "additionalProperties": False,
+                  "required": ["summary", "lessons", "watch_tomorrow", "proposal"],
                   "properties": {"summary": {"type": "string", "description": "the day in at most 40 words"},
                                  "lessons": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 3},
-                                 "watch_tomorrow": {"type": "string"}}}
+                                 "watch_tomorrow": {"type": "string"},
+                                 "proposal": {"type": "object", "additionalProperties": False,
+                                              "required": ["change", "filter", "why"],
+                                              "properties": {"change": {"type": "string",
+                                                                        "enum": ["none", "turn_on", "turn_off"]},
+                                                             "filter": {"type": "string",
+                                                                        "enum": ["none", *S.PROPOSABLE_FILTERS]},
+                                                             "why": {"type": "string"}}}}}
 
 
 def lessons(payload: dict) -> dict | None:

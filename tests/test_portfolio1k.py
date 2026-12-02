@@ -322,6 +322,7 @@ def world(monkeypatch, isolated):
     monkeypatch.setattr(S, "USE_CLAUDE", True)
     monkeypatch.setattr(runner.N, "fetch_new_articles", lambda: [])
     monkeypatch.setattr(B, "stock_daily_closes", lambda sym, days=500: pd.Series(dtype=float))   # no network
+    monkeypatch.setattr(data, "option_quotes", lambda syms: {s: feed["quote"] for s in syms})
     return fc, clock, feed, log, isolated
 
 
@@ -1650,3 +1651,203 @@ def test_old_losing_streak_pause_is_cleared_when_the_pause_is_off(world):
     assert "pause_until" not in r.st and "pause_until" not in store.state()
     r.tick()
     assert log["buys"]
+
+
+# ---------- second batch: filter suggestions, odds check, jumpy-stock sizing, lock-in test, price replay ----------
+
+def _jumpy_closes(daily_move=0.04, n=25):
+    closes = [100.0]
+    for i in range(n - 1):
+        closes.append(closes[-1] * (1 + daily_move if i % 2 else 1 - daily_move))
+    return closes
+
+
+def test_jumpy_stocks_get_a_smaller_bet_but_never_lose_the_trade():
+    assert R.vol_size_mult(None) == 1.0 and R.vol_size_mult(0.20) == 1.0           # calm or unknown: full size
+    assert R.vol_size_mult(0.50) == pytest.approx(0.70)                              # 0.35/0.50
+    assert R.vol_size_mult(1.20) == 0.7                                              # floor
+    assert R.vol_size_mult(0.40) == pytest.approx(0.875, abs=0.006)
+    assert R.sized_qty(1000, 0.7, 2.0) == 3                                          # $700 -> 3 contracts
+    assert R.sized_qty(500, 0.7, 4.0) == 1                                           # $350 buys none, $500 buys 1: take 1
+    assert R.sized_qty(300, 0.7, 4.0) == 0                                           # unaffordable either way
+
+
+def test_jumpy_stock_buys_fewer_contracts_and_says_why(world, monkeypatch):
+    fc, clock, feed, log, sent = world
+    fc.equity = fc.cash = 2000.0
+    monkeypatch.setattr(data, "daily_closes", lambda syms: {"NVDA": _jumpy_closes()})   # ~64% a year
+    runner.Runner(fc).tick()
+    assert log["buys"] == [("NVDA261120C00190000", 3)]                              # $1,000 x 0.7 / $208 = 3 (not 4)
+    assert any("Size 70% of normal" in m for t, m in sent if t.startswith("BUY"))
+
+
+def test_odds_check_is_a_sane_probability():
+    p = R.odds_win(2.0, 0.45, 100, 0.40, 300)
+    assert 0.3 < p < 0.6 and p == R.odds_win(2.0, 0.45, 100, 0.40, 300)          # deterministic
+    assert R.odds_win(2.0, None, 100, 0.4, 300) is None and R.odds_win(2.0, 0.45, 100, 0.4, 0) is None
+    # with little time left neither level is usually reached, so it is about whether the stock ends up
+    assert 0.4 < R.odds_win(2.0, 0.45, 100, 0.40, 30) < 0.6
+    assert R.minutes_to(at("15:00"), "15:45") == 45 and R.minutes_to(at("16:00"), "15:45") == 0
+
+
+def test_odds_check_is_scored_next_to_claude():
+    rows = [{"pnl": 10, "context": json.dumps({"odds_win": 0.6}), "claude": json.dumps({"win_prob": 0.9})},
+            {"pnl": -10, "context": json.dumps({"odds_win": 0.4}), "claude": json.dumps({"win_prob": 0.8})},
+            {"pnl": -5, "context": "{}", "claude": "{}"}]
+    o = R.odds_brier(rows)
+    assert o["n"] == 2 and o["odds"] == pytest.approx((0.4 ** 2 + 0.4 ** 2) / 2)
+    assert o["claude_both"] == pytest.approx((0.1 ** 2 + 0.8 ** 2) / 2)
+
+
+def test_trade_logs_the_odds_check_and_the_alert_shows_it(world, monkeypatch):
+    fc, clock, feed, log, sent = world
+    monkeypatch.setattr(data, "candidates", lambda client, u, d, spot, today:
+                        [{**contract(expiry=date(2026, 11, 20)), "iv": 0.45}] if u == "NVDA" else [])
+    runner.Runner(fc).tick()
+    with store.db() as con:
+        ctx = json.loads(con.execute("select context from trades").fetchone()["context"])
+    assert 0 < ctx["odds_win"] < 1 and ctx["size_mult"] == 1.0
+    assert any("Odds check" in m for t, m in sent if t.startswith("BUY"))
+
+
+def test_lock_in_test_arms_at_plus_20_and_notes_a_fall_back_to_entry():
+    p = {"entry": 2.0, "tp1_done": False}
+    p = R.lock_step(p, 2.3)
+    assert not p.get("lock_armed")
+    p = R.lock_step(p, 2.45)
+    assert p["lock_armed"] and not p.get("lock_hit")
+    p = R.lock_step(p, 2.0)
+    assert p["lock_hit"]
+    assert not R.lock_step({"entry": 2.0, "tp1_done": True}, 3.0).get("lock_armed")  # after the trim: real stop is breakeven
+    line = R.lock_report([{"hit": True, "actual": -0.3}, {"hit": False, "actual": 0.5}])
+    assert "1 fell back" in line and "would have helped" in line
+    assert "would have hurt" in R.lock_report([{"hit": True, "actual": 0.4}]) and R.lock_report([]) == ""
+
+
+def test_trade_that_gave_back_its_gain_lands_in_the_lock_in_test(world):
+    fc, clock, feed, log, sent = world
+    r = runner.Runner(fc)
+    r.tick()
+    feed["quote"] = (2.48, 2.52)                                                     # +22%: armed
+    clock["now"] = at("10:05")
+    r.tick()
+    feed["quote"] = (1.30, 1.34)                                                     # back through entry to the stop
+    clock["now"] = at("10:10")
+    r.tick()
+    res = store.get("lock_results")
+    assert res and res[0]["hit"] and res[0]["actual"] < 0
+
+
+def test_filter_suggestion_needs_evidence():
+    trades = [{"pnl": -30, "qty": 1, "shadow": json.dumps({"lunch": True})}] * 8 + \
+             [{"pnl": 20, "qty": 1, "shadow": json.dumps({"lunch": False})}] * 14
+    ok, why = R.valid_proposal({"change": "turn_on", "filter": "lunch", "why": "x"}, trades, [])
+    assert ok and "skipped 8 of 22" in why
+    assert not R.valid_proposal({"change": "turn_on", "filter": "lunch"}, trades[:10], [])[0]          # too few
+    assert not R.valid_proposal({"change": "turn_on", "filter": "loose_mode"}, trades, [])[0]          # not allowed
+    assert not R.valid_proposal({"change": "turn_on", "filter": "lunch"}, trades, ["lunch"])[0]        # already on
+    assert R.valid_proposal({"change": "turn_off", "filter": "lunch"}, [], ["lunch"])[0]
+    assert not R.valid_proposal({"change": "none", "filter": "none"}, trades, [])[0]
+    winners = [{**t, "pnl": 30} if json.loads(t["shadow"])["lunch"] else t for t in trades]
+    assert not R.valid_proposal({"change": "turn_on", "filter": "lunch"}, winners, [])[0]
+    assert R.filter_block({"lunch": True, "vol_gate": False}, ["vol_gate", "lunch"]) == "lunch"
+    assert R.filter_block({"lunch": True}, []) is None
+
+
+def test_you_say_yes_and_the_filter_blocks_new_entries(world, monkeypatch):
+    fc, clock, feed, log, sent = world
+    trades = [{"pnl": -30, "qty": 1, "shadow": json.dumps({"news_veto": True})}] * 8 + \
+             [{"pnl": 20, "qty": 1, "shadow": json.dumps({"news_veto": False})}] * 14
+    r = runner.Runner(fc)
+    monkeypatch.setattr(store, "closed_trades", lambda: trades)
+    r.offer_proposal({"change": "turn_on", "filter": "vol_gate", "why": "no data"}, "2026-11-18")
+    assert store.get("proposal") is None                                             # no evidence: not offered
+    r.offer_proposal({"change": "turn_on", "filter": "news_veto", "why": "news-only trades lost"}, "2026-11-18")
+    assert "Claude suggests a filter change" in [t for t, _ in sent]
+    r.handle("yes")
+    assert store.get("filters_on") == ["news_veto"] and store.get("proposal") is None
+    monkeypatch.setattr(R, "shadow_filters", lambda *a, **k: {"news_veto": True})
+    r.tick()
+    assert log["buys"] == [] and any(e["kind"] == "skip:filter" for e in store.all_events())
+    r.handle("nofilters")
+    assert store.get("filters_on") == []
+
+
+def test_no_turns_down_a_suggestion_and_needs_no_pin():
+    assert R.parse_command("no 1k", "4821", 5) == ("no", None)
+    assert R.parse_command("yes 1k", "4821", 5)[1] == "missing or wrong PIN"
+    assert R.parse_command("yes 1k 4821", "4821", 5) == ("yes", None)
+
+
+def test_lessons_may_carry_one_filter_suggestion():
+    prop = brain.LESSONS_SCHEMA["properties"]["proposal"]
+    assert "proposal" in brain.LESSONS_SCHEMA["required"]
+    assert set(prop["properties"]["filter"]["enum"]) == {"none", *S.PROPOSABLE_FILTERS}
+    assert "loose_mode" not in S.PROPOSABLE_FILTERS and "lunch" in S.PROPOSABLE_FILTERS
+
+
+def test_nightly_review_offers_claudes_suggestion(world, monkeypatch):
+    fc, clock, feed, log, sent = world
+    r = runner.Runner(fc)
+    r.tick()                                                                          # a trade, so there is a day to review
+    monkeypatch.setattr(brain, "lessons", lambda payload: {"summary": "ok", "lessons": ["a"], "watch_tomorrow": "b",
+                                                           "proposal": {"change": "turn_on", "filter": "lunch", "why": "x"}})
+    seen = []
+    monkeypatch.setattr(runner.Runner, "offer_proposal", lambda self, prop, day: seen.append(prop))
+    r.st["summary_day"] = DAY.isoformat()
+    r.daily_review(at("16:20"))
+    assert seen and seen[0]["filter"] == "lunch"
+
+
+def test_prices_are_recorded_for_replay(world):
+    fc, clock, feed, log, sent = world
+    r = runner.Runner(fc)
+    r.tick()
+    r._rec_q_t = 0
+    r.record_prices(at("09:57"))                                                    # next minute: the bought contract
+    bars, daily, chains, quotes = store.day_prices(DAY.isoformat())
+    assert set(bars) == {"SPY", "NVDA"} and len(bars["NVDA"]) == 5
+    assert chains and chains[0]["under"] == "NVDA" and chains[0]["rows"][0]["expiry"] == "2026-11-20"
+    assert quotes["NVDA261120C00190000"][0][1:] == (2.00, 2.04)
+    assert store.recorded_days() == [DAY.isoformat()]
+    store.prune_prices("2026-12-31")
+    assert store.recorded_days() == []
+
+
+def _replay_world():
+    nvda = bars([100, 100.3, 100.1, 100.2, 101.5, 102, 102.5, 103, 103.5, 104], vols=[1000, 900, 800, 700, 3000] + [1500] * 5)
+    spy = bars([500, 500.5, 500.4, 500.6, 501.2, 501.5, 501.8, 502, 502.2, 502.5])
+    chain = {"ts": at("09:55").isoformat(), "under": "NVDA", "dir": "call",
+             "rows": [{**contract(), "expiry": "2026-11-20"}]}
+    return {"SPY": spy, "NVDA": nvda}, chain
+
+
+def test_replay_reruns_a_saved_day_with_real_quotes():
+    b, chain = _replay_world()
+    sym = "NVDA261120C00190000"
+    quotes = {sym: [(at("09:55").isoformat(), 2.00, 2.08), (at("10:10").isoformat(), 2.95, 3.00),
+                    (at("10:20").isoformat(), 3.70, 3.80)]}
+    out = R.replay_day(DAY, b, {}, [chain], quotes)
+    assert len(out["trades"]) == 1 and out["trades"][0]["setup"] == "orb"
+    assert out["trades"][0]["result"] > 0.4 and out["real_marks"] > 0
+    s = R.replay_summary([out])
+    assert s["trades"] == 1 and s["win_rate"] == 1.0 and "1 trades over 1 days" in R.replay_line("Rules now", s)
+
+
+def test_replay_estimates_prices_and_skips_setups_without_a_saved_chain():
+    b, chain = _replay_world()
+    est = R.replay_day(DAY, b, {}, [chain], {})
+    assert len(est["trades"]) == 1 and est["est_marks"] > 0 and est["real_marks"] == 0
+    none = R.replay_day(DAY, b, {}, [], {})
+    assert none["trades"] == [] and none["skipped"].get("no saved option prices")
+
+
+def test_replay_command_compares_a_changed_rule_and_restores_it(world, capsys):
+    from portfolio1k import __main__ as M
+    fc, clock, feed, log, sent = world
+    runner.Runner(fc).tick()
+    old = S.TP1
+    lines = M.replay(5, ["TP1=0.25"], ["lunch"])
+    assert S.TP1 == old
+    assert lines[0].startswith("Rules now") and lines[1].startswith("With TP1=0.25, filter lunch")
+    assert M.replay(5, ["NOPE=1"]) == [] and M.replay(5, [], ["madeup"]) == []

@@ -35,7 +35,12 @@ on:
         required: true
         default: status
         type: choice
-        options: [status, scorecard, run-now, close-trade, kill, export-memory]
+        options: [status, scorecard, replay, run-now, close-trade, kill, export-memory]
+      replay_args:
+        description: "replay only (optional): e.g. --set TP1=0.3 --filter lunch --days 30"
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: read            # this workflow only reads the code; it never writes to the repo
@@ -130,6 +135,12 @@ jobs:
           python -m portfolio1k probe --symbols "$PROBE_SYMBOLS" || true
         env:
           PROBE_SYMBOLS: ${{ vars.P1K_PROBE_SYMBOLS || 'NFLX,META,AVGO,ORCL,MSTR,COIN,MU,SMCI' }}
+      - name: Replay saved days (no orders)
+        if: github.event_name == 'workflow_dispatch' && inputs.action == 'replay'
+        # the text box goes in as one quoted argument and is split by Python, never by the shell
+        run: python -m portfolio1k replay --args "$REPLAY_ARGS"
+        env:
+          REPLAY_ARGS: ${{ inputs.replay_args }}
       - name: Close the open trade
         if: github.event_name == 'workflow_dispatch' && inputs.action == 'close-trade'
         # Also tell a run that is trading right now (it reads phone commands every 30 s)

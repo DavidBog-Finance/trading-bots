@@ -538,8 +538,9 @@ def grade_card(trades: list, cost_per_contract: float = 0.0) -> dict:
 
 # ---------- phone commands ----------
 
-SAFE_COMMANDS = {"status", "help"}
-COMMANDS = {"status", "help", "pause", "resume", "close", "kill", "full", "nofull", "loose", "strict", "buy"}
+SAFE_COMMANDS = {"status", "help", "no"}     # 'no' only turns down a suggestion, so it needs no PIN
+COMMANDS = {"status", "help", "pause", "resume", "close", "kill", "full", "nofull", "loose", "strict", "buy",
+            "yes", "no", "nofilters"}
 
 
 def parse_command(text: str, pin: str, age_sec: float, max_age_sec: float = 600) -> tuple:
@@ -866,7 +867,8 @@ def bot_buys_since(orders: list, since_iso: str) -> int:
 SKIP_LABELS = {"skip:spy": "SPY was moving the other way", "skip:contract": "no option passed the spread/OI/expiry filters",
                "skip:claude": "Claude said no", "skip:size": "one contract cost more than the budget",
                "skip:fill": "order didn't fill in 60 s", "skip:held": "already in a trade on that stock",
-               "skip:pricey": "the option was priced for a much bigger move than the stock usually makes"}
+               "skip:pricey": "the option was priced for a much bigger move than the stock usually makes",
+               "skip:filter": "a filter you switched on (from Claude's suggestion) blocked it"}
 
 
 def near_miss(events: list, examples: int = 3) -> str:
@@ -1471,6 +1473,288 @@ def error_brake(times: list, now_ts: float, n: int = 5, window_s: float = 300) -
 
 def brake_on(st: dict, now_ts: float) -> bool:
     return bool(st.get("brake_until")) and now_ts < st["brake_until"]
+
+
+# ---------- size by how jumpy the stock is ----------
+
+def vol_size_mult(rv: float | None, target: float = 0.35, floor: float = 0.7) -> float:
+    """Share of the normal budget for a stock whose last 20 days moved `rv` (annualised). Only scales down,
+    never below `floor`; unknown volatility keeps the full size."""
+    if not rv or rv <= target:
+        return 1.0
+    return round(max(floor, target / rv), 2)
+
+
+def sized_qty(budget: float, mult: float, ask: float) -> int:
+    """Contracts for the scaled budget, but never 0 when the normal budget could afford one."""
+    q = contracts_for(budget * mult, ask)
+    return q if q >= 1 else min(1, contracts_for(budget, ask))
+
+
+# ---------- odds check: the option's own price says how likely +40% is before -30% ----------
+
+def odds_win(premium: float, delta: float | None, spot: float, iv: float | None, minutes_left: float,
+             tp: float = 0.40, stop: float = 0.30, paths: int = 2000, steps: int = 60, seed: int = 11) -> float | None:
+    """Chance the trade ends in profit under the code's exits, from the option's implied volatility alone:
+    the stock moves randomly (no drift) at the option's IV; the option gains about delta x the stock's move.
+    Win = the stock reaches the +40% move before the -30% move, or neither by the time stop and it is up.
+    Ignores time decay and gamma, so it is a rough yardstick for Claude's win chance, not a forecast."""
+    import random
+    if not (premium and delta and spot and iv) or minutes_left <= 0 or iv <= 0:
+        return None
+    d = abs(delta)
+    up, down = tp * premium / (d * spot), stop * premium / (d * spot)       # stock move needed, as a fraction
+    sd = iv * math.sqrt(minutes_left / (390 * 252) / steps)
+    rnd = random.Random(seed)
+    wins = 0
+    for _ in range(paths):
+        x = 0.0
+        for _ in range(steps):
+            x += rnd.gauss(0.0, sd)
+            if x >= up:
+                wins += 1
+                break
+            if x <= -down:
+                break
+        else:
+            wins += x > 0
+    return round(wins / paths, 3)
+
+
+def minutes_to(now: datetime, hhmm: str) -> float:
+    end = now.replace(hour=hm(hhmm).hour, minute=hm(hhmm).minute, second=0, microsecond=0)
+    return max(0.0, (end - now).total_seconds() / 60)
+
+
+def odds_brier(trades: list) -> dict | None:
+    """Score the odds check and Claude's win chance on the same trades (0 = perfect, 0.25 = coin flip)."""
+    import json as _json
+    rows = []
+    for t in trades:
+        try:
+            o = _json.loads(t.get("context") or "{}").get("odds_win")
+            c = _json.loads(t.get("claude") or "{}").get("win_prob")
+        except (TypeError, ValueError):
+            continue
+        if o is not None:
+            rows.append((float(o), None if c is None else float(c), 1.0 if t["pnl"] > 0 else 0.0))
+    if not rows:
+        return None
+    both = [r for r in rows if r[1] is not None]
+    return {"n": len(rows), "odds": sum((o - w) ** 2 for o, _, w in rows) / len(rows),
+            "avg_odds": sum(o for o, _, _ in rows) / len(rows), "win_rate": sum(w for _, _, w in rows) / len(rows),
+            "n_both": len(both), "odds_both": sum((o - w) ** 2 for o, _, w in both) / len(both) if both else None,
+            "claude_both": sum((c - w) ** 2 for _, c, w in both) / len(both) if both else None}
+
+
+# ---------- lock-in test: breakeven stop once up +20% (log only) ----------
+
+def lock_step(p: dict, mark: float, arm: float = 0.20) -> dict:
+    """Before the +40% trim: arms once the option is up `arm`, then notes if it fell back to the entry price
+    (where a breakeven stop would have sold it). Changes nothing about the real trade."""
+    if p.get("tp1_done") or not p.get("entry"):
+        return p
+    p = dict(p)
+    if mark >= p["entry"] * (1 + arm):
+        p["lock_armed"] = True
+    if p.get("lock_armed") and mark <= p["entry"]:
+        p["lock_hit"] = True
+    return p
+
+
+def lock_report(results: list) -> str:
+    """results: {hit, actual} per trade that reached the arm level (actual = real result as a share of cost).
+    With the lock, the ones that fell back to entry would have made 0 instead of `actual`."""
+    if not results:
+        return ""
+    n, hit = len(results), [r for r in results if r.get("hit")]
+    actual = sum(r["actual"] for r in results) / n
+    locked = sum(0.0 if r.get("hit") else r["actual"] for r in results) / n
+    better = "the lock would have helped" if locked > actual else "the lock would have hurt" if locked < actual \
+        else "no difference"
+    return (f"Lock-in test ({n} trades reached +{S.LOCK_ARM:.0%}): {len(hit)} fell back to the entry price first. "
+            f"Real result {actual:+.0%} on average; with a breakeven stop {locked:+.0%}: {better}"
+            + (" (under 15 trades is mostly luck)" if n < 15 else ""))
+
+
+# ---------- filters Claude may suggest (you answer yes/no) ----------
+
+def valid_proposal(prop: dict | None, trades: list, enabled: list, cost_per_contract: float = 0.0,
+                   min_trades: int = 20) -> tuple:
+    """(ok, evidence or why not). Claude may suggest turning ONE logged filter on or off. On: the filter must have
+    been logged on min_trades+ trades and the trades it would have skipped must have lost money after costs.
+    Off: it must be on now. Anything else is ignored."""
+    import json as _json
+    if not prop or prop.get("change") not in ("turn_on", "turn_off"):
+        return False, "no suggestion"
+    f = prop.get("filter")
+    if f not in S.PROPOSABLE_FILTERS:
+        return False, f"{f} can't be switched by a suggestion"
+    if prop["change"] == "turn_off":
+        return (True, f"{f} is on now") if f in enabled else (False, f"{f} is already off")
+    if f in enabled:
+        return False, f"{f} is already on"
+    blocked, kept = [], []
+    for t in trades:
+        try:
+            sh = _json.loads(t.get("shadow") or "{}")
+        except (TypeError, ValueError):
+            continue
+        if f in sh:
+            (blocked if sh[f] else kept).append(t["pnl"] - cost_per_contract * (t.get("qty") or 0))
+    n = len(blocked) + len(kept)
+    if n < min_trades:
+        return False, f"only {n}/{min_trades} trades logged for {f}"
+    if not blocked or sum(blocked) >= 0:
+        return False, f"the trades {f} would have skipped made money"
+    return True, (f"it would have skipped {len(blocked)} of {n} trades, which made ${sum(blocked):+,.0f} after costs "
+                  f"(the rest ${sum(kept):+,.0f})")
+
+
+def filter_block(shadow: dict, enabled: list) -> str | None:
+    """The first switched-on filter that blocks this entry, or None."""
+    for f in enabled:
+        if shadow.get(f):
+            return f
+    return None
+
+
+# ---------- replay: rerun saved days with today's (or changed) rules ----------
+
+def _at(series: list, ts: str):
+    """Last (ts, value...) row at or before ts in a time-sorted list, else None."""
+    lo, hi, best = 0, len(series) - 1, None
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        if series[mid][0] <= ts:
+            best, lo = series[mid], mid + 1
+        else:
+            hi = mid - 1
+    return best
+
+
+def replay_day(day: date, bars: dict, daily: dict, chains: list, quotes: dict, filters: list | None = None) -> dict:
+    """Rerun one saved day with the rules as they are set now (orb and pullback setups; news setups and Claude's
+    grade are not replayed, so every setup that passes the rules counts as taken). One trade per stock at a time;
+    cash is not limited. Prices: the saved option quotes when there are any for that minute, otherwise an
+    estimate from the stock's 5-min bars and the option's delta.
+    bars: {sym: 5-min DataFrame for the day (ET index)}. daily: {sym: daily closes before the day}.
+    chains: [{"ts": iso, "under": sym, "dir": call|put, "rows": [contract dicts]}]. quotes: {occ: [(iso ts, bid, ask)]}.
+    Returns {"trades": [...], "skipped": {reason: n}, "real_marks": n, "est_marks": n}."""
+    filters = filters or []
+    nxt = add_trading_days(day, 1)
+    spy_all = bars.get("SPY")
+    out = {"trades": [], "skipped": {}, "real_marks": 0, "est_marks": 0}
+    if spy_all is None or not len(spy_all):
+        return out
+    chains = sorted(chains, key=lambda c: c["ts"])
+    open_tr: dict = {}
+
+    def skip(why):
+        out["skipped"][why] = out["skipped"].get(why, 0) + 1
+
+    def mark_of(tr, ts, df_t):
+        q = _at(quotes.get(tr["symbol"], []), ts)
+        if q and q[1] > 0 and q[2] > 0 and ts_minutes(ts) - ts_minutes(q[0]) <= 10:
+            out["real_marks"] += 1
+            return (q[1] + q[2]) / 2
+        out["est_marks"] += 1
+        move = float(df_t["close"].iloc[-1]) - tr["spot"]
+        return max(0.01, tr["entry"] + tr["delta"] * move)
+
+    times = [t + pd.Timedelta(minutes=5) for t in spy_all.index]
+    for now in times:
+        ts = now.isoformat()
+        cut = now - pd.Timedelta(minutes=5)
+        # 1) exits for open trades, with this bar's close
+        for sym, tr in list(open_tr.items()):
+            df_t = bars[sym][bars[sym].index <= cut]
+            if not len(df_t):
+                continue
+            mark = mark_of(tr, ts, df_t)
+            g, res = ghost_step(tr["g"], mark, now.to_pydatetime(), float(df_t["close"].iloc[-1]), nxt)
+            tr["g"] = g
+            if res is not None:
+                out["trades"].append({**{k: tr[k] for k in ("sym", "setup", "dir", "symbol", "opened", "entry")},
+                                      "closed": ts, "result": round(res, 4)})
+                del open_tr[sym]
+        # 2) new setups
+        spy_t = spy_all[spy_all.index <= cut]
+        for sym, df in bars.items():
+            if sym in open_tr:
+                continue
+            df_t = df[df.index <= cut]
+            if len(df_t) < 2:
+                continue
+            nowp = now.to_pydatetime()
+            for sig in (orb_signal(sym, df_t, nowp),
+                        pullback_signal(sym, df_t, daily.get(sym, []), nowp) if daily.get(sym) is not None else None):
+                if not sig or sym in open_tr:
+                    continue
+                if not spy_agrees(spy_t, sig.direction):
+                    skip("SPY against it")
+                    continue
+                if filters:
+                    try:
+                        sh = shadow_filters(sig, nowp, df_t, daily.get(sym, []), spy_t)
+                    except Exception:
+                        sh = {}
+                    if filter_block(sh, filters):
+                        skip("filter")
+                        continue
+                snaps = [c for c in chains if c["under"] == sym and c["dir"] == sig.direction
+                         and abs(ts_minutes(c["ts"]) - ts_minutes(ts)) <= 60]
+                if not snaps:
+                    skip("no saved option prices")
+                    continue
+                snap = min(snaps, key=lambda c: abs(ts_minutes(c["ts"]) - ts_minutes(ts)))
+                rows = [{**r, "expiry": date.fromisoformat(r["expiry"]) if isinstance(r["expiry"], str) else r["expiry"]}
+                        for r in snap["rows"]]
+                pick, _ = pick_contract(rows, sym, day, None, 1e9, nxt)
+                if not pick:
+                    skip("no contract passed the filters")
+                    continue
+                q = _at(quotes.get(pick["symbol"], []), ts)
+                ask = q[2] if q and q[2] > 0 and ts_minutes(ts) - ts_minutes(q[0]) <= 10 else pick["ask"]
+                g = {"symbol": pick["symbol"], "root": sym, "direction": sig.direction, "tier": "standard", "qty": 2,
+                     "qty0": 2, "entry": ask, "stop": round(ask * (1 - stop_pct("standard")), 2), "tp1_done": False,
+                     "high": ask, "level": sig.level, "expiry": pick["expiry"].isoformat(), "realized": 0.0}
+                open_tr[sym] = {"sym": sym, "setup": sig.setup, "dir": sig.direction, "symbol": pick["symbol"],
+                                "opened": ts, "entry": ask, "spot": float(df_t["close"].iloc[-1]),
+                                "delta": float(pick.get("delta") or 0.45) * (1 if sig.direction == "call" else -1), "g": g}
+    for sym, tr in open_tr.items():   # still open at the end of the saved bars: closed at the last mark
+        g = tr["g"]
+        last = bars[sym]
+        mark = mark_of(tr, (last.index[-1] + pd.Timedelta(minutes=5)).isoformat(), last)
+        out["trades"].append({**{k: tr[k] for k in ("sym", "setup", "dir", "symbol", "opened", "entry")},
+                              "closed": "end of data", "result": round((g.get("realized", 0.0) + (mark - g["entry"]) * g["qty"])
+                                                                        / (g["entry"] * g["qty0"]), 4)})
+    return out
+
+
+def ts_minutes(ts: str) -> float:
+    return datetime.fromisoformat(ts).timestamp() / 60
+
+
+def replay_summary(days: list) -> dict:
+    """days: replay_day outputs. Trades, win rate, average and total result (share of premium per trade)."""
+    tr = [t for d in days for t in d["trades"]]
+    real = sum(d["real_marks"] for d in days)
+    est = sum(d["est_marks"] for d in days)
+    skipped: dict = {}
+    for d in days:
+        for k, v in d["skipped"].items():
+            skipped[k] = skipped.get(k, 0) + v
+    res = [t["result"] for t in tr]
+    return {"days": len(days), "trades": len(tr), "win_rate": sum(r > 0 for r in res) / len(res) if res else 0.0,
+            "avg": sum(res) / len(res) if res else 0.0, "total": sum(res), "skipped": skipped,
+            "real_share": real / (real + est) if real + est else 0.0}
+
+
+def replay_line(name: str, s: dict) -> str:
+    return (f"{name}: {s['trades']} trades over {s['days']} days, win {s['win_rate']:.0%}, avg {s['avg']:+.0%} of the "
+            f"premium per trade, total {s['total']:+.0%} (sum of per-trade results); "
+            f"{s['real_share']:.0%} of prices were real saved quotes, the rest estimated")
 
 
 # ---------- structured numbers for the phone dashboard (the text reports above, as tables) ----------

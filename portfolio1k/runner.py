@@ -91,6 +91,77 @@ class Runner:
         store.event(kind, msg)
         B.notify(msg, title or kind, prio, tags)
 
+    # ---------- price recorder for the replay tool ----------
+    def record_chain(self, under: str, direction: str, cands: list):
+        """Save the option chain a setup looked at, and follow its near-the-money contracts minute by minute."""
+        if not S.RECORD or not cands:
+            return
+        try:
+            store.save_chain(now_et().isoformat(timespec="seconds"), under, direction, cands)
+            day = now_et().date().isoformat()
+            w = self.st.get("rec_watch") or {}
+            syms = w.get("syms", []) if w.get("day") == day else []
+            near = [c["symbol"] for c in cands if c.get("delta") is not None and 0.25 <= abs(c["delta"]) <= 0.70]
+            merged = [x for x in syms if x not in near] + near        # newest setups last
+            self.st["rec_watch"] = {"day": day, "syms": merged[-S.RECORD_MAX:]}
+        except Exception as e:
+            B.log.info("[1k] recording the chain failed: %s", e)
+
+    def record_prices(self, now: datetime):
+        """Every RECORD_EVERY_SEC in market hours: quotes for the watched contracts and the open trades;
+        every 5 minutes: today's stock bars. Once a day: daily closes and pruning of old prices."""
+        if not S.RECORD:
+            return
+        t = time.time()
+        try:
+            if t - getattr(self, "_rec_q_t", 0) >= S.RECORD_EVERY_SEC:
+                self._rec_q_t = t
+                w = self.st.get("rec_watch") or {}
+                syms = set(w.get("syms", []) if w.get("day") == now.date().isoformat() else [])
+                syms |= {p["symbol"] for p in self.positions()}
+                syms |= {g["symbol"] for g in (store.get("ghosts") or []) if g.get("symbol")}
+                if syms:
+                    store.save_quotes(now.isoformat(timespec="seconds"), data.option_quotes(sorted(syms)[:S.RECORD_MAX + 20]))
+            if t - getattr(self, "_rec_b_t", 0) >= 300 and self.bars:
+                self._rec_b_t = t
+                store.save_bars(self.bars)
+            if self.st.get("rec_day") != now.date().isoformat() and self.daily:
+                self.st["rec_day"] = now.date().isoformat()
+                store.save_daily(self.daily)
+                store.prune_prices((now.date() - timedelta(days=S.RECORD_DAYS)).isoformat())
+        except Exception as e:
+            B.log.info("[1k] price recorder failed: %s", e)
+
+    # ---------- filter suggestions from the nightly review (you answer yes/no) ----------
+    def offer_proposal(self, prop: dict | None, today: str):
+        enabled = store.get("filters_on") or []
+        ok, why = R.valid_proposal(prop, store.closed_trades(), enabled, S.REAL_COST_PER_CONTRACT, S.PROPOSAL_MIN_TRADES)
+        if not ok:
+            if prop and prop.get("change") in ("turn_on", "turn_off"):
+                B.log.info("[1k] Claude's suggestion ignored: %s", why)
+            return
+        f, on = prop["filter"], prop["change"] == "turn_on"
+        store.put("proposal", {"day": today, "filter": f, "on": on, "why": prop.get("why", ""), "evidence": why})
+        self.notify(f"Claude suggests turning {'ON' if on else 'OFF'} the '{f}' filter: {R.SHADOW_FILTERS.get(f, f)}.\n"
+                    f"Why: {prop.get('why', '')[:200]}\nEvidence: {why}.\n"
+                    f"Reply 'yes 1k' to do it or 'no 1k' to skip. Nothing changes without your yes.",
+                    "Suggestion", title="Claude suggests a filter change", tags="bulb")
+
+    def answer_proposal(self, yes: bool):
+        prop = store.get("proposal")
+        if not prop:
+            B.notify("There is no suggestion waiting.", "Nothing to answer", "low", "information_source")
+            return
+        store.put("proposal", None)
+        if not yes:
+            self.notify(f"OK, the '{prop['filter']}' filter stays {'off' if prop['on'] else 'on'}.", "Suggestion skipped",
+                        tags="x")
+            return
+        on = [f for f in (store.get("filters_on") or []) if f != prop["filter"]] + ([prop["filter"]] if prop["on"] else [])
+        store.put("filters_on", on)
+        self.notify(f"Done: the '{prop['filter']}' filter is now {'ON' if prop['on'] else 'OFF'}. Filters on: "
+                    f"{', '.join(on) or 'none'}. 'nofilters 1k' switches them all off.", "Filter changed", tags="gear")
+
     def pricey_filter_on(self) -> bool:
         """The 'option too pricey' filter (rules.pricey_gate). Tells you once when auto mode switches it on or off."""
         g = R.pricey_gate(store.closed_trades(), S.REAL_COST_PER_CONTRACT, S.PRICEY_FILTER,
@@ -305,6 +376,11 @@ class Runner:
             self.st.update(paused=False, killed=False, err_times=[])
             self.st.pop("brake_until", None)
             self.notify("Looking for trades again.", "Resumed", tags="arrow_forward")
+        elif cmd in ("yes", "no"):
+            self.answer_proposal(cmd == "yes")
+        elif cmd == "nofilters":
+            store.put("filters_on", [])
+            self.notify("All switched-on filters are off again (they are still logged).", "Filters off", tags="gear")
         elif cmd == "close":
             ps = self.positions()
             for p in ps:
@@ -330,7 +406,8 @@ class Runner:
             B.notify("status 1k: account and open trades\nhelp 1k: this list\npause 1k / resume 1k: stop or restart new trades\n"
                      "close 1k: sell every open trade now\nkill 1k: sell everything and stop\nfull 1k / nofull 1k: full-port on/off\n"
                      "loose 1k / strict 1k: less picky today / back to normal\n"
-                     "buy NVDA 142P 12/5 1k: buy that option now (add 'qty 2' to cap contracts); normal stop and exits"
+                     "buy NVDA 142P 12/5 1k: buy that option now (add 'qty 2' to cap contracts); normal stop and exits\n"
+                     "yes 1k / no 1k: accept or skip Claude's filter suggestion\nnofilters 1k: switch every suggested filter off"
                      + ("\nCommands that change anything need your PIN at the end, e.g. 'kill 1k 1234'." if S.CONTROL_PIN else ""),
                      "Commands", "low", "information_source")
         self.save()
@@ -426,6 +503,7 @@ class Runner:
         p["last_mark"] = mark
         p["high"] = max(p.get("high", p["entry"]), mark)
         p["low"] = min(p.get("low", p["entry"]), mark)
+        p = R.lock_step(p, mark, S.LOCK_ARM)
         self.set_position(p)
         under = self.bars.get(p["root"])
         last_close = float(under["close"].iloc[-1]) if under is not None and len(under) else None
@@ -518,6 +596,9 @@ class Runner:
             except Exception as e:
                 B.log.info("[1k] could not start the overnight-hold test: %s", e)
         pnl = p.get("realized", 0.0) + (px - p["entry"]) * qty * 100
+        if p.get("lock_armed") and p.get("cost"):   # lock-in test: log only
+            store.put("lock_results", (store.get("lock_results") or [])[-500:] +
+                      [{"trade_id": p.get("trade_id"), "hit": bool(p.get("lock_hit")), "actual": round(pnl / p["cost"], 4)}])
         slip = None
         if ex.kind == "stop" and not p.get("tp1_done"):
             planned = -R.stop_pct(p["tier"])
@@ -638,6 +719,7 @@ class Runner:
         today = now.date()
         e = earn.get(sig.symbol)
         cands = data.candidates(self.client, sig.symbol, sig.direction, spot, today)
+        self.record_chain(sig.symbol, sig.direction, cands)
         full_budget = R.budget_for("full", equity, cash)
         loose = R.loose_on(self.st, today)
         pick, reasons = R.pick_contract(cands, sig.symbol, today, date.fromisoformat(e) if e else None,
@@ -654,6 +736,17 @@ class Runner:
             store.event("skip:pricey", f"{pick['symbol']}: implied volatility {ratio:.1f}x the stock's real moves "
                                        f"(limit {S.PRICEY_IV_RATIO:.1f}x)")
             self.skip_why = "option too pricey"
+            return False
+        try:
+            shadow = R.shadow_filters(sig, now, df, self.daily.get(sig.symbol, []), self.bars.get("SPY"))
+        except Exception as e:
+            B.log.info("[1k] shadow filters failed: %s", e)
+            shadow = {}
+        blocked = R.filter_block(shadow, store.get("filters_on") or [])
+        if blocked:
+            store.event("skip:filter", f"{sig.symbol} {sig.setup} {sig.direction}: filter '{blocked}' "
+                                       f"({R.SHADOW_FILTERS.get(blocked, '')})")
+            self.skip_why = f"filter {blocked}"
             return False
         if S.USE_CLAUDE:
             board = store.get("board_results") or []
@@ -706,16 +799,12 @@ class Runner:
                 return False
         tier, tier_why = R.choose_tier(sig, review["grade"], True, self.st, R.iso_week(today))
         budget = full_budget if tier == "full" else R.budget_for("standard", equity, cash)
-        qty = R.contracts_for(budget, pick["ask"])
+        mult = R.vol_size_mult(rv, S.VOL_TARGET, S.VOL_SIZE_FLOOR) if S.VOL_SIZE and tier == "standard" else 1.0
+        qty = R.sized_qty(budget, mult, pick["ask"])
         if qty < 1:
             store.event("skip:size", f"{pick['symbol']}: one contract costs more than the {tier} budget")
             self.skip_why = "too expensive"
             return False
-        try:
-            shadow = R.shadow_filters(sig, now, df, self.daily.get(sig.symbol, []), self.bars.get("SPY"))
-        except Exception as e:
-            B.log.info("[1k] shadow filters failed: %s", e)
-            shadow = {}
         shadow["old_contract_rules"] = bool(R.contract_problems(pick, sig.symbol, today, None, None, strict=True))
         shadow["loose_mode"] = loose and (bool(R.contract_problems(pick, sig.symbol, today, None, None))
                                           or not R.spy_agrees(self.bars["SPY"], sig.direction)
@@ -731,6 +820,12 @@ class Runner:
             context = {}
         if ratio is not None:
             context.update(iv=pick.get("iv"), rv20=rv, iv_ratio=ratio)
+        context["size_mult"] = mult
+        try:   # odds check: the option's own price, logged next to Claude's win chance (never used to decide)
+            context["odds_win"] = R.odds_win((pick["bid"] + pick["ask"]) / 2, pick.get("delta"), spot, pick.get("iv"),
+                                             R.minutes_to(now, S.TIME_STOP), S.TP1, R.stop_pct(tier))
+        except Exception as e:
+            B.log.info("[1k] odds check failed: %s", e)
         setup = "+".join([sig.setup, *sig.extra.get("also", [])])
         p = self._buy_and_track(pick, sig.symbol, sig.direction, setup, tier, qty, equity, review, sig.level,
                                 shadow, context)
@@ -741,6 +836,10 @@ class Runner:
                                   R.stop_pct(tier), S.TP1, S.TP2, setup, sig.note, review["grade"],
                                   review.get("win_prob"), review["reason"], tier,
                                   tier_why if tier == "standard" and review["grade"] == "A+" else "")
+        if mult < 1:
+            body += f"\nSize {mult:.0%} of normal: {sig.symbol} has been moving more than usual."
+        if context.get("odds_win") is not None:
+            body += f"\nOdds check (from the option's price): {context['odds_win']:.0%} win chance."
         self.notify(body, "BUY", title=title, tags="green_circle")
         return True
 
@@ -996,7 +1095,10 @@ class Runner:
                    "trades_you_said_no_to": [g for g in (store.get("ghost_results") or []) if (g.get("opened") or "") >= day0],
                    "funnel": R.funnel_report(store.events_since(day0)),
                    "record": scorecard_line(R.scorecard(store.closed_trades(), S.REAL_COST_PER_CONTRACT)),
-                   "your_earlier_lessons": self.recent_lessons()}
+                   "your_earlier_lessons": self.recent_lessons(),
+                   "filter_tests": R.shadow_report(store.closed_trades(), S.REAL_COST_PER_CONTRACT),
+                   "filters_on": store.get("filters_on") or [],
+                   "filters_you_may_suggest": {f: R.SHADOW_FILTERS[f] for f in S.PROPOSABLE_FILTERS}}
         out = brain.lessons(payload)
         if not out:
             return
@@ -1007,6 +1109,10 @@ class Runner:
         if out.get("watch_tomorrow"):
             body += "\nTomorrow: " + out["watch_tomorrow"]
         B.notify(body, "Claude's notes", "low", "memo")
+        try:
+            self.offer_proposal(out.get("proposal"), today)
+        except Exception as e:
+            B.log.info("[1k] filter suggestion failed: %s", e)
 
     # ---------- news ----------
     def news(self, now: datetime):
@@ -1050,6 +1156,8 @@ class Runner:
             flags.append("less picky today")
         if R.brake_on(st, time.time()):
             flags.append("error brake on (no new buys)")
+        if store.get("filters_on"):
+            flags.append("filters on: " + ", ".join(store.get("filters_on")))
         if flags:
             lines.append("Note: " + ", ".join(flags))
         trades = store.closed_trades()
@@ -1119,6 +1227,7 @@ class Runner:
                 self.close_today = None
             self.next_day = next_day
             self.manage(now, next_day)
+            self.record_prices(now)
             try:
                 self.track_ghosts(now, next_day)
             except Exception as e:
@@ -1264,6 +1373,13 @@ def claude_line(trades: list) -> str:
         better = "better than" if b["brier"] < b["base"] else "no better than"
         out.append(f"Claude's win chances ({b['n']} trades): said {b['avg_prob']:.0%} on average, won {b['win_rate']:.0%}; "
                    f"score {b['brier']:.3f}, {better} guessing the average ({b['base']:.3f})")
+    o = R.odds_brier(trades)
+    if o and o["n"] >= 5:
+        vs = (f"; on the same {o['n_both']} trades Claude scored {o['claude_both']:.3f} vs {o['odds_both']:.3f}"
+              f" ({'Claude' if o['claude_both'] < o['odds_both'] else 'the odds check'} predicts better so far)"
+              if o["n_both"] else "")
+        out.append(f"Odds check ({o['n']} trades): said {o['avg_odds']:.0%} on average, won {o['win_rate']:.0%}; "
+                   f"score {o['odds']:.3f}{vs}")
     ghosts = store.get("ghost_results") or []
     if ghosts:
         avg = sum(g["result"] for g in ghosts) / len(ghosts)
@@ -1284,6 +1400,7 @@ def research_lines(trades: list) -> str:
     """Friday-only lines from the quiet strategy tests: one-contract runners, best/worst points, and
     results by market condition."""
     out = [R.runner_report(store.get("runner_results") or []), R.hold_report(store.get("hold_results") or []),
+           R.lock_report(store.get("lock_results") or []),
            R.excursion_report(trades)]
     out.append(board_lines())
     ctx = R.context_report(trades, S.REAL_COST_PER_CONTRACT)

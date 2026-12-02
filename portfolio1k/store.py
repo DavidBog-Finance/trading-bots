@@ -14,6 +14,12 @@ create table if not exists trades(id integer primary key autoincrement, opened t
     underlying text, setup text, direction text, tier text, qty integer, entry real, exit real, pnl real,
     cost real, equity_before real, kind text, slip real, reason text, claude text);
 create table if not exists events(ts text, kind text, text text);
+create table if not exists bars5(symbol text, ts text, open real, high real, low real, close real, volume real,
+    primary key(symbol, ts));
+create table if not exists dailyc(symbol text, day text, close real, primary key(symbol, day));
+create table if not exists chains(ts text, under text, dir text, rows text);
+create table if not exists optq(ts text, symbol text, bid real, ask real);
+create index if not exists optq_sym on optq(symbol, ts);
 """
 # Cost log columns, added to older databases on first open.
 _COST_COLS = {"feed": "text", "entry_bid": "real", "entry_ask": "real", "entry_slip": "real", "entry_slip_pct": "real",
@@ -106,3 +112,71 @@ def close_trade(tid: int, **row):
 def closed_trades() -> list:
     with db() as con:
         return [dict(r) for r in con.execute("select * from trades where closed is not null order by id")]
+
+
+# ---------- price recorder for the replay tool ----------
+
+def save_bars(bars: dict):
+    """Today's 5-minute bars per symbol (ET-indexed DataFrames). Re-saving a bar replaces it."""
+    rows = [(sym, ts.isoformat(), float(r.open), float(r.high), float(r.low), float(r.close), float(r.volume))
+            for sym, df in bars.items() if df is not None for ts, r in df.iterrows()]
+    if rows:
+        with db() as con:
+            con.executemany("insert or replace into bars5 values(?,?,?,?,?,?,?)", rows)
+
+
+def save_daily(daily: dict):
+    rows = []
+    for sym, s in daily.items():
+        if hasattr(s, "items"):   # a date-indexed Series; plain lists carry no dates and are skipped
+            rows += [(sym, d.date().isoformat() if hasattr(d, "date") else str(d)[:10], float(v)) for d, v in s.items()]
+    if rows:
+        with db() as con:
+            con.executemany("insert or replace into dailyc values(?,?,?)", rows)
+
+
+def save_chain(ts: str, under: str, direction: str, rows: list):
+    keep = [{k: (v.isoformat() if hasattr(v, "isoformat") else v) for k, v in r.items() if k != "quote_time"}
+            for r in rows]
+    with db() as con:
+        con.execute("insert into chains values(?,?,?,?)", (ts, under, direction, json.dumps(keep)))
+
+
+def save_quotes(ts: str, quotes: dict):
+    """quotes: {occ symbol: (bid, ask)}"""
+    with db() as con:
+        con.executemany("insert into optq values(?,?,?,?)", [(ts, s, b, a) for s, (b, a) in quotes.items()])
+
+
+def prune_prices(before: str):
+    """Drop recorded prices older than an ISO date (keeps the memory file small)."""
+    with db() as con:
+        for t in ("bars5", "chains", "optq"):
+            con.execute(f"delete from {t} where ts < ?", (before,))
+        con.execute("delete from dailyc where day < ?", (before,))
+
+
+def recorded_days() -> list:
+    with db() as con:
+        return [r[0] for r in con.execute("select distinct substr(ts, 1, 10) from bars5 order by 1")]
+
+
+def day_prices(day: str) -> tuple:
+    """(bars {sym: rows}, daily {sym: [(day, close)] before the day}, chains, quotes {occ: [(ts, bid, ask)]})."""
+    nxt = day + "T99"
+    with db() as con:
+        b = [dict(r) for r in con.execute("select * from bars5 where ts >= ? and ts < ? order by symbol, ts", (day, nxt))]
+        d = [dict(r) for r in con.execute("select * from dailyc where day < ? order by symbol, day", (day,))]
+        c = [dict(r) for r in con.execute("select * from chains where ts >= ? and ts < ? order by ts", (day, nxt))]
+        q = [tuple(r) for r in con.execute("select symbol, ts, bid, ask from optq where ts >= ? and ts < ? "
+                                           "order by symbol, ts", (day, nxt))]
+    bars: dict = {}
+    for r in b:
+        bars.setdefault(r["symbol"], []).append(r)
+    daily: dict = {}
+    for r in d:
+        daily.setdefault(r["symbol"], []).append((r["day"], r["close"]))
+    quotes: dict = {}
+    for sym, ts, bid, ask in q:
+        quotes.setdefault(sym, []).append((ts, bid, ask))
+    return bars, daily, [{"ts": r["ts"], "under": r["under"], "dir": r["dir"], "rows": json.loads(r["rows"])} for r in c], quotes

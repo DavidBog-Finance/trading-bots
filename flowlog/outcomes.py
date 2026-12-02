@@ -192,3 +192,55 @@ def scorecard(rows: list) -> str:
         out.append(f"{days} different days have a 1-week result. Patterns you spot by tag or size need far more "
                    f"(a few hundred days) before they mean much; treat them as ideas to test, not proof.")
     return "\n".join(out)
+
+
+# ---------- plain words for the phone (2026-12-01, David: simple words, no clump of acronyms) ----------
+
+BET = {"bullish": "bet UP", "bearish": "bet DOWN"}
+
+
+def bet_words(direction: str) -> str:
+    return BET.get(direction, "direction unclear")
+
+
+def result_line(symbol: str, direction: str, h: str, stock: float, spy: float | None, v: str, opt: float | None) -> str:
+    """'AAPL (bet UP): stock +5.0% in 1 week, market +1.0%. Right. The option: +100%.'"""
+    span = "1 day" if h == "1d" else "1 week"
+    line = f"{symbol} ({bet_words(direction)}): stock {stock:+.1%} in {span}"
+    if spy is not None:
+        line += f", market {spy:+.1%}"
+    line += "." + {"right": " Right.", "wrong": " Wrong."}.get(v, "")
+    if opt is not None:
+        line += f" The option: {opt:+.0%}."
+    return line
+
+
+def _right(rows: list, key: str) -> str:
+    done = [r for r in rows if r.get(key) in ("right", "wrong")]
+    if not done:
+        return "no results yet"
+    right = sum(r[key] == "right" for r in done)
+    return f"{right} of {len(done)} ({right / len(done):.0%})"
+
+
+def simple_scorecard(rows: list) -> str:
+    """The short version for the phone. 'report full' sends scorecard() with every number."""
+    if not rows:
+        return "No option bets logged yet."
+    out = [f"{len(rows)} option bets logged. 'Right' = the stock moved the way the bet pointed.",
+           f"Right after 1 day: {_right(rows, 'v_1d')}.",
+           f"Right after 1 week: {_right(rows, 'v_1w')}."]
+    vals = [v for v in (_signed_beta_edge(r, "1w") for r in rows) if v is not None]
+    if vals:
+        avg = sum(vals) / len(vals)
+        out.append(f"After taking out what the whole market did, the stock moved the bet's way by {avg:+.1%} "
+                   f"on average in a week ({'a small edge' if avg > 0 else 'no edge'} so far).")
+    opts = [r["o_1w"] for r in rows if r.get("o_1w") is not None]
+    if opts:
+        out.append(f"Buying the option itself: {sum(opts) / len(opts):+.0%} on average after a week, "
+                   f"made money {sum(v > 0 for v in opts)} of {len(opts)} times.")
+    n = sum(r.get("v_1w") in ("right", "wrong") for r in rows)
+    out.append(f"Only {n} have a 1-week result, so this is mostly luck. Keep logging." if n < 30 else
+               "Enough results to start trusting the big picture, not the small groups.")
+    out.append("Send 'report full' for every number.")
+    return "\n".join(out)

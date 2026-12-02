@@ -64,13 +64,13 @@ def test_move_needs_closed_sessions():
 def test_full_flow_log_and_scorecard():
     when = datetime(2026, 11, 16, 11, 0, tzinfo=ET)
     replies = app.add_text("AAPL 12/18 230C ask $600K sweep guess bull\nNVDA 12/18 150P ask 150K\nnonsense line", when)
-    assert replies[0].startswith("#1 AAPL") and "bullish" in replies[0]
-    assert "bearish" in replies[1] and replies[2].startswith("Skipped")
+    assert replies[0].startswith("Logged #1: AAPL") and "bet UP" in replies[0]
+    assert "bet DOWN" in replies[1] and replies[2].startswith("Skipped")
     data = {"AAPL": _closes([100, 101, 99, 98, 97, 105]), "NVDA": _closes([50, 49, 48, 47, 46, 45]),
             "SPY": _closes([600, 601, 602, 603, 604, 606])}
     fn = lambda sym, oldest, now: data[sym]
     done = app.fill_outcomes(datetime(2026, 11, 23, 17, 0, tzinfo=ET), fn)
-    assert len(done) == 4 and any("1 week: +5.0%, SPY +1.0% = right" in d for d in done)
+    assert len(done) == 4 and any("stock +5.0% in 1 week, market +1.0%. Right." in d for d in done)
     assert app.fill_outcomes(datetime(2026, 11, 23, 18, 0, tzinfo=ET), fn) == []   # nothing left to fill
     rs = S.rows()
     assert rs[0]["v_1d"] == "right" and rs[0]["v_1w"] == "right" and rs[1]["v_1w"] == "right"
@@ -134,7 +134,7 @@ def test_app_scan_runs_once_after_close():
     fn = lambda day: [SC.to_alert(c, "bid", day)]
     assert app.scan(datetime(2026, 11, 20, 15, 0, tzinfo=ET), fn) == []          # market still open
     lines = app.scan(datetime(2026, 11, 20, 16, 30, tzinfo=ET), fn)
-    assert len(lines) == 1 and "bearish" in lines[0]
+    assert len(lines) == 1 and "bet DOWN" in lines[0] and "OI" not in lines[0]
     assert app.scan(datetime(2026, 11, 20, 18, 30, tzinfo=ET), fn) == []         # once a day
     assert S.rows()[0]["tags"] == ["scan", "delayed", "vol>oi", "est-side"]
     assert app.scan(datetime(2026, 11, 21, 17, 0, tzinfo=ET), fn) == []          # Saturday
@@ -147,7 +147,7 @@ def test_catch_up_scan_uses_last_closed_session():
     fn = lambda day: seen.append(day) or [SC.to_alert(c, "", day)]
     assert app.last_session(datetime(2026, 11, 23, 9, 0, tzinfo=ET)) == date(2026, 11, 20)   # Monday morning -> Friday
     lines = app.scan(datetime(2026, 11, 20, 1, 0, tzinfo=ET), fn, catch_up=True)
-    assert seen == [date(2026, 11, 19)] and "unclear" in lines[0]
+    assert seen == [date(2026, 11, 19)] and "Mixed buying and selling" in lines[0]
     assert S.rows()[0]["alert_day"] == "2026-11-19"
 
 
@@ -159,9 +159,9 @@ def test_week_results_wait_for_friday(monkeypatch):
     fn = lambda sym, oldest, now: data[sym]
     monkeypatch.setattr(app, "_closes", fn)
     app.run_once(datetime(2026, 11, 23, 17, 0, tzinfo=ET))           # Monday: both results filled
-    assert [t for t, _ in sent] == ["Flow results"] and "1 day" in sent[0][1] and "1 week" not in sent[0][1]
+    assert [t for t, _ in sent] == ["Option bets: 1 of 1 right"] and "in 1 day" in sent[0][1] and "1 week" not in sent[0][1]
     app.run_once(datetime(2026, 11, 27, 17, 30, tzinfo=ET))          # Friday evening
-    assert sent[-1][0] == "Flow weekly results" and "1 week: +5.0%" in sent[-1][1] and "Right =" in sent[-1][1]
+    assert sent[-1][0] == "Option bets: the week" and "stock +5.0% in 1 week" in sent[-1][1] and "Right after 1 week" in sent[-1][1]
     assert S.get("week_queue") == []
 
 
@@ -181,7 +181,7 @@ def test_option_price_is_graded_too():
     data = {"AAPL": stock, "SPY": _closes([600, 601, 602, 603, 604, 606])}
     done = app.fill_outcomes(datetime(2026, 11, 23, 17, 0, tzinfo=ET), lambda sym, o, n: data[sym],
                              lambda code, o, n: opt if code == "AAPL261218C00100000" else None)
-    assert any("1 week: +5.0%, SPY +1.0% = right; the option +100%" in d for d in done)
+    assert any("stock +5.0% in 1 week, market +1.0%. Right. The option: +100%." in d for d in done)
     card = O.scorecard(S.rows())
     assert "The option itself" in card and "1 week avg +100%, made money 1/1" in card
 
@@ -202,3 +202,14 @@ def test_beta_and_fair_edge_by_day():
     assert O._beta_edge(rows, "1w").startswith("+1.3%")       # (0 + 2% + 2%) / 3
     assert O._by_day(rows, "1w").startswith("+1.5% over 2 days")   # day1 avg 1%, day2 2%
     assert "Fair edge" in O.scorecard(rows) and "Counted by day" in O.scorecard(rows)
+
+
+def test_simple_report_and_full_report():
+    from flowlog import app
+    assert O.simple_scorecard([]) == "No option bets logged yet."
+    rows = [{"direction": "bullish", "v_1d": "right", "v_1w": "wrong", "m_1w": -0.02, "spy_1w": 0.01, "o_1w": -0.5,
+             "alert_day": "2026-11-16", "tags": [], "premium": 1}]
+    txt = O.simple_scorecard(rows)
+    assert "Right after 1 day: 1 of 1 (100%)." in txt and "Right after 1 week: 0 of 1 (0%)." in txt
+    assert "made money 0 of 1 times" in txt and "report full" in txt and "Fair edge" not in txt
+    assert app.command("report full") is not None and app.command("report") != app.command("report full")

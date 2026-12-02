@@ -545,7 +545,7 @@ class Runner:
         self.drop_position(p)
         eq = float(self.account().equity) if not C.DRY_RUN else 0
         day0 = self.st.get("day_start_equity")
-        title, body, tags = R.sell_alert(p["symbol"], qty, p["entry"], px, pnl, p["cost"], ex.reason,
+        title, body, tags = R.sell_alert(p["symbol"], qty, p["entry"], px, pnl, p["cost"], R.EXIT_WORDS.get(ex.kind, ex.reason),
                                          R.held_for(p.get("opened"), datetime.now(timezone.utc)), eq,
                                          eq - day0 if eq and day0 else None)
         if self.st.get("pause_until", "") > now_et().date().isoformat():

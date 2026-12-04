@@ -26,6 +26,10 @@ def _l(name, default):
 # while MSFT passed on both (the 11/30 numbers were off-hours quotes). NFLX swapped back out for MSFT; NFLX joins
 # the bench.
 WATCHLIST = _l("WATCHLIST", "SPY,QQQ,IWM,AAPL,NVDA,AMZN,GOOGL,TSLA,AMD,PLTR,MSFT,HOOD")
+# Names `python -m portfolio1k validate` checks besides the watchlist (none is traded until it is added above)
+CANDIDATES = _l("CANDIDATES", "META,AVGO,NFLX,ORCL,MSTR,COIN,MU,SMCI,INTC,SOFI,UBER,BA,JPM,BAC,C,XLF,KRE,SMH,XLE,"
+                              "GLD,SLV,TLT,DIA,ARM,MARA,RIVN,SNAP,DIS,XOM,CVX,CRWD,SHOP,BABA,PYPL,WMT,ADBE,CRM,"
+                              "QCOM,MRVL,NKE")
 ETFS = {"SPY", "QQQ", "IWM"}             # no earnings; tight $0.03 spread rule
 
 # Contract filters ("What to trade")

@@ -1,5 +1,6 @@
 """python -m portfolio1k run [--max-minutes N] | once | status | scorecard | probe [--symbols A,B] | dashboard --out DIR
-| kill | more-today | replay [--days N] [--set KEY=VALUE ...] [--filter NAME ...]"""
+| kill | more-today | replay [--days N] [--set KEY=VALUE ...] [--filter NAME ...]
+| validate [--symbols A,B] [--days N]"""
 import argparse
 import os
 import sys
@@ -47,6 +48,54 @@ def probe(symbols: list | None = None):
                   f"median spread {median(sp) if sp else 0:.1%}, volume known {len(vols)}/{len(dok)} "
                   f"(median {median(vols) if vols else 0:.0f}); "
                   + (f"PASS {pick['symbol']}" if pick else f"nearest miss: {why.get('_closest', '-')}"))
+
+
+def validate(symbols: list, days: int = 20):
+    """Check names BEFORE they join the watchlist (repo rule: new symbols only after validation). For each:
+    live option chains on both sides through the bot's own contract filters, the cheapest passing contract
+    against today's trade budget, the setups replayed on the last `days` sessions of 5-minute bars (with the
+    SPY check), daily range and dollar volume. Prints one line per name and a suggested watchlist.
+    Places no orders."""
+    from datetime import date as _date
+    from portfolio1k import data
+    client = B.trading_client()
+    acct = client.get_account()
+    budget = R.budget_for("standard", float(acct.equity), float(acct.cash))
+    today = _date.today()
+    nxt = R.add_trading_days(today, 1)
+    names = list(dict.fromkeys(symbols))
+    bars = data.history_bars(sorted(set(names) | {"SPY"}), days, today)
+    daily = data.daily_bars(names, 60)
+    print(f"Validating {len(names)} names on {days} sessions of 5-min bars; trade budget now ${budget:,.0f}")
+    passed = []
+    for sym in names:
+        if sym not in daily or sym not in bars:
+            print(f"{sym}: no price data")
+            continue
+        study = R.signal_study(sym, bars[sym], daily[sym], bars.get("SPY"))
+        spot = float(daily[sym]["close"].iloc[-1])
+        ok, costs = {}, []
+        for side in ("call", "put"):
+            try:
+                pick, _ = R.pick_contract(data.candidates(client, sym, side, spot, today), sym, today, None, 1e9, nxt)
+            except Exception as e:
+                print(f"{sym} {side}: chain failed ({type(e).__name__})")
+                pick = None
+            ok[side] = pick is not None
+            if pick:
+                costs.append(pick["ask"] * 100)
+        cost = min(costs) if costs else None
+        bad = R.validate_problems(study, ok, cost, budget)
+        opts = (f"call {'ok' if ok['call'] else 'no'}, put {'ok' if ok['put'] else 'no'}"
+                + (f", cheapest contract ${cost:,.0f}" if cost is not None else ""))
+        print(f"{sym}: {'PASS' if not bad else 'fail'} | setups {study['signals']} in {study['days']} days "
+              f"({study['per_day']:.2f}/day), 1h move {study['avg_move']:+.2%}, right way {study['win']:.0%} | "
+              f"range {study['range']:.1%}/day, ${study['dollar_volume'] / 1e9:.1f}B/day | options {opts}")
+        for b in bad:
+            print(f"    - {b}")
+        if not bad:
+            passed.append(sym)
+    print("Passed:", ",".join(passed) or "none")
 
 
 def replay(days: int = 20, sets: list | None = None, filters: list | None = None) -> list:
@@ -113,7 +162,7 @@ def replay(days: int = 20, sets: list | None = None, filters: list | None = None
 def main():
     ap = argparse.ArgumentParser(prog="portfolio1k")
     ap.add_argument("cmd", choices=["run", "once", "status", "scorecard", "probe", "dashboard", "kill", "more-today",
-                                    "replay"])
+                                    "replay", "validate"])
     ap.add_argument("--days", type=int, default=20, help="replay: how many recorded days")
     ap.add_argument("--set", action="append", default=[], help="replay: a setting to change, e.g. --set TP1=0.3")
     ap.add_argument("--filter", action="append", default=[], help="replay: a logged filter to switch on, e.g. lunch")
@@ -136,6 +185,9 @@ def main():
         print("Trade funnel (setups -> trades):")
         for line in R.funnel_report(store.all_events()):
             print(" ", line)
+        print("By name (setups that never become trades point to a watchlist swap):")
+        for line in R.funnel_by_name(store.all_events(), trades):
+            print(" ", line)
         return
     if a.cmd == "replay":
         import shlex
@@ -150,6 +202,10 @@ def main():
             elif w == "--days" and nxt.isdigit():
                 days = int(nxt)
         replay(days, sets, filters)
+        return
+    if a.cmd == "validate":
+        validate([x.strip().upper() for x in a.symbols.split(",") if x.strip()]
+                 or list(S.WATCHLIST) + [c for c in S.CANDIDATES if c not in S.WATCHLIST], a.days)
         return
     if a.cmd == "probe":
         probe([x.strip().upper() for x in a.symbols.split(",") if x.strip()] or None)

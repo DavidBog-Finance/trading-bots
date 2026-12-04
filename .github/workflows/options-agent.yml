@@ -35,9 +35,14 @@ on:
         required: true
         default: status
         type: choice
-        options: [status, scorecard, replay, run-now, close-trade, kill, export-memory]
+        options: [status, scorecard, replay, validate, run-now, close-trade, kill, export-memory]
       replay_args:
         description: "replay only (optional): e.g. --set TP1=0.3 --filter lunch --days 30"
+        required: false
+        default: ""
+        type: string
+      symbols:
+        description: "validate only (optional): names to check, e.g. META,COIN (empty = watchlist + candidates)"
         required: false
         default: ""
         type: string
@@ -135,6 +140,12 @@ jobs:
           python -m portfolio1k probe --symbols "$PROBE_SYMBOLS" || true
         env:
           PROBE_SYMBOLS: ${{ vars.P1K_PROBE_SYMBOLS || 'NFLX,META,AVGO,ORCL,MSTR,COIN,MU,SMCI' }}
+      - name: Validate names for the watchlist (no orders)
+        if: github.event_name == 'workflow_dispatch' && inputs.action == 'validate'
+        # the text box goes in through env as one quoted argument, never pasted into the shell line
+        run: python -m portfolio1k validate --symbols "$VALIDATE_SYMBOLS" --days 20
+        env:
+          VALIDATE_SYMBOLS: ${{ inputs.symbols }}
       - name: Replay saved days (no orders)
         if: github.event_name == 'workflow_dispatch' && inputs.action == 'replay'
         # the text box goes in as one quoted argument and is split by Python, never by the shell

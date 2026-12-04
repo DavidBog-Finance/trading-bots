@@ -1925,3 +1925,33 @@ def test_early_trades_are_tagged_and_reported_on_friday():
     assert R.early_line([], 6.0) == ""
     _, body = R.evening_wrap(None, None, [], [], [], {"trades": 0}, None, friday=True, early=line)
     assert line in body
+
+
+# ---------- watchlist validation (2026-12-04) ----------
+
+def test_signal_study_replays_setups_and_measures_the_next_hour():
+    from datetime import date as _d
+    d = _d(2026, 11, 18)
+    closes = [100, 100.3, 100.1, 100.2, 101.5] + [101.5 + 0.1 * i for i in range(1, 30)]
+    vols = [1000, 900, 800, 700, 3000] + [1000] * 29
+    df = bars(closes, vols=vols)
+    daily = pd.DataFrame({"open": [100.0] * 25, "high": [102.0] * 25, "low": [100.0] * 25,
+                          "close": [100.0 + i * 0.1 for i in range(25)], "volume": [2e7] * 25},
+                         index=[_d(2026, 10, 1) + timedelta(days=i) for i in range(25)])
+    st = R.signal_study("NVDA", {d: df}, daily)
+    assert st["days"] == 1 and st["signals"] >= 1 and st["avg_move"] > 0 and st["win"] > 0
+    assert st["range"] == pytest.approx(0.02) and st["dollar_volume"] > 1e9
+    assert R.validate_problems(st, {"call": True, "put": True}, 300.0, 500.0) == []
+    bad = R.validate_problems({**st, "per_day": 0.1, "avg_move": -0.01, "range": 0.005, "dollar_volume": 2e8},
+                              {"call": True, "put": False}, 800.0, 500.0)
+    assert any("puts" in b for b in bad) and any("$800" in b for b in bad) and any("0.10 times" in b for b in bad)
+    assert any("wrong way" in b for b in bad) and any("0.5% a day" in b for b in bad) and any("$0.2B" in b for b in bad)
+
+
+def test_funnel_by_name_shows_names_that_never_trade():
+    ev = [{"kind": "setup", "text": "MSFT pullback put"}, {"kind": "skip:contract", "text": "MSFT pullback put: no contract"},
+          {"kind": "setup", "text": "MSFT orb call"}, {"kind": "skip:contract", "text": "MSFT261204C00500000: after Claude's review: x"},
+          {"kind": "setup", "text": "NVDA orb call"}, {"kind": "plan", "text": "NVDA looks strong"}]
+    rows = R.funnel_by_name(ev, [{"underlying": "NVDA", "symbol": "NVDA261204C00150000"}])
+    assert rows[0] == "MSFT: 2 setups, 0 trades (skipped: contract 2)"
+    assert rows[1] == "NVDA: 1 setups, 1 trades"

@@ -248,3 +248,25 @@ starts and pings `/fail` if the run fails, so healthchecks.io can warn you when 
   with bid, ask, delta, IV, open interest, and whether the contract passes the bot's own or the "less picky"
   filters. Tap a price to see the details and buy it through the normal `buy` command (same size, stop and exits).
   The tabs moved into a menu (the three-line button, top left).
+
+## Watchlist check (added 2026-12-04)
+
+`python -m portfolio1k validate [--symbols A,B]` (GitHub: options-agent > Run workflow > `validate`) checks a name
+before it joins the watchlist, and places no orders. Empty = the watchlist plus `P1K_CANDIDATES`. For each name:
+
+| Check | Pass |
+| --- | --- |
+| Live option chains, calls and puts | a contract passes the bot's own contract filters on both sides |
+| Price | that contract fits the normal trade budget (equity x `P1K_STANDARD_PCT`) |
+| Setups replayed on the last 20 sessions of 5-minute bars, with the SPY check | fire 0.3+ times a day, and the stock moves the trade's way on average in the next hour |
+| Daily range / dollar volume | 1.2%+ a day / $1B+ a day |
+
+The rules were set on the original watchlist and are not refitted, so the replay on a new name is an out-of-sample
+check. It is small (about 20 setups per name) and the chain check is one moment, so treat a pass as "worth trading on
+paper", not as proof. The scorecard button also prints setups, trades and skip reasons per name.
+
+First run, Fri 2026-12-04 (budget about $400, 52 names): SPY, IWM, NFLX, ORCL and INTC passed; NFLX, ORCL and INTC
+were added. QQQ, NVDA, TSLA, AMD and MSFT have liquid options, but at today's budget even their cheapest passing
+contract costs more than one trade may spend ($500-2,700); with GOOGL (whose options failed the filters) that is why
+the funnel shows QQQ, TSLA, AMD, MSFT and GOOGL with 0 trades from about 200 setups. They stay on the list for when
+the account is bigger.

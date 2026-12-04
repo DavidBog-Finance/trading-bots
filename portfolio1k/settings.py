@@ -25,7 +25,12 @@ def _l(name, default):
 # 2026-12-01 market-hours probe (10:46 ET): NFLX failed on both sides (nearest misses: spread 6% and 11% of mid),
 # while MSFT passed on both (the 11/30 numbers were off-hours quotes). NFLX swapped back out for MSFT; NFLX joins
 # the bench.
-WATCHLIST = _l("WATCHLIST", "SPY,QQQ,IWM,AAPL,NVDA,AMZN,GOOGL,TSLA,AMD,PLTR,MSFT,HOOD")
+# NFLX, ORCL and INTC added 2026-12-04 after `python -m portfolio1k validate` (README "Watchlist check").
+WATCHLIST = _l("WATCHLIST", "SPY,QQQ,IWM,AAPL,NVDA,AMZN,GOOGL,TSLA,AMD,PLTR,MSFT,HOOD,NFLX,ORCL,INTC")
+# Names `python -m portfolio1k validate` checks besides the watchlist (none is traded until it is added above)
+CANDIDATES = _l("CANDIDATES", "META,AVGO,NFLX,ORCL,MSTR,COIN,MU,SMCI,INTC,SOFI,UBER,BA,JPM,BAC,C,XLF,KRE,SMH,XLE,"
+                              "GLD,SLV,TLT,DIA,ARM,MARA,RIVN,SNAP,DIS,XOM,CVX,CRWD,SHOP,BABA,PYPL,WMT,ADBE,CRM,"
+                              "QCOM,MRVL,NKE")
 ETFS = {"SPY", "QQQ", "IWM"}             # no earnings; tight $0.03 spread rule
 
 # Contract filters ("What to trade")

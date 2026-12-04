@@ -1970,3 +1970,98 @@ def parse_close(text: str, pin: str = "") -> str | None:
         if w.isalpha() and w.lower() not in ("all", "close") and not (pin and w.lower() == pin.lower()):
             return w.upper()
     return None
+
+
+# ---------- watchlist validation: replay the setups on a name before it is added ----------
+
+VALIDATE_MIN_SIGNALS_PER_DAY = 0.3   # the setups must fire often enough to matter
+VALIDATE_MIN_RANGE = 0.012           # average day's high-low range of 1.2%+ (the setups need movement)
+VALIDATE_MIN_DOLLAR_VOLUME = 1e9     # $1B+ of shares a day: deep, hard-to-push markets
+
+
+def signal_study(sym: str, days: dict, daily: pd.DataFrame, spy_days: dict | None = None,
+                 hold_bars: int = 12) -> dict:
+    """Replay the opening-range breakout and the trend pullback on past 5-minute bars of one name, with the
+    same SPY check the bot uses. For the first signal of each setup and side per day, measure the stock's
+    move in the trade's direction over the next `hold_bars` bars (12 = one hour). Pure; nothing about the
+    rules is fitted here, so a new name is an out-of-sample test of rules set on the original watchlist.
+    days: {date: 5-min bars}; daily: daily OHLCV indexed by date; spy_days like days, for SPY."""
+    moves, n_days = [], 0
+    for d, df in days.items():
+        if len(df) < 20:
+            continue
+        n_days += 1
+        closes = daily["close"][[i < d for i in daily.index]]
+        spy = (spy_days or {}).get(d)
+        seen = set()
+        for i in range(4, len(df) - 1):
+            part = df.iloc[: i + 1]
+            now = part.index[-1] + timedelta(minutes=5)
+            for sig in (orb_signal(sym, part, now),
+                        pullback_signal(sym, part, closes, now) if len(closes) >= 20 else None):
+                if not sig or (sig.setup, sig.direction) in seen:
+                    continue
+                if spy is not None:
+                    sp = spy[spy.index <= part.index[-1]]
+                    if len(sp) >= 2 and not spy_agrees(sp, sig.direction):
+                        continue
+                seen.add((sig.setup, sig.direction))
+                entry = float(part["close"].iloc[-1])
+                later = float(df["close"].iloc[min(i + hold_bars, len(df) - 1)])
+                sign = 1 if sig.direction == "call" else -1
+                moves.append(sign * (later / entry - 1))
+    rng = ((daily["high"] - daily["low"]) / daily["open"]).tail(20)
+    dv = (daily["close"] * daily["volume"]).tail(20)
+    return {"symbol": sym, "days": n_days, "signals": len(moves),
+            "per_day": len(moves) / n_days if n_days else 0.0,
+            "avg_move": sum(moves) / len(moves) if moves else 0.0,
+            "win": sum(m > 0 for m in moves) / len(moves) if moves else 0.0,
+            "range": float(rng.mean()) if len(rng) else 0.0,
+            "dollar_volume": float(dv.mean()) if len(dv) else 0.0}
+
+
+def validate_problems(study: dict, options_ok: dict, affordable: dict, budget: float) -> list:
+    """Why a name should NOT join the watchlist (empty = it passes). options_ok: {"call": bool, "put": bool},
+    True when some contract passes the bot's filters in a live chain check; affordable: same, but also
+    within the normal trade budget (what the bot would actually pick)."""
+    bad = []
+    failed = [side for side, ok in options_ok.items() if not ok]
+    if failed:
+        bad.append("no option passed the filters for " + " and ".join(failed) + "s")
+    pricey = [side for side, ok in affordable.items() if options_ok.get(side) and not ok]
+    if pricey:
+        bad.append(f"no passing {' or '.join(pricey)} fits the ${budget:,.0f} trade budget")
+    if study["per_day"] < VALIDATE_MIN_SIGNALS_PER_DAY:
+        bad.append(f"setups fired only {study['per_day']:.2f} times a day")
+    if study["signals"] and study["avg_move"] < 0:
+        bad.append(f"after a setup the stock moved the wrong way on average ({study['avg_move']:+.2%} in an hour)")
+    if study["range"] < VALIDATE_MIN_RANGE:
+        bad.append(f"moves only {study['range']:.1%} a day")
+    if study["dollar_volume"] < VALIDATE_MIN_DOLLAR_VOLUME:
+        bad.append(f"only ${study['dollar_volume'] / 1e9:.1f}B of shares trade a day")
+    return bad
+
+
+def funnel_by_name(events: list, trades: list) -> list:
+    """Setups, trades and skip reasons per underlying, busiest first. Names that fire setups but never
+    trade are watchlist swap candidates."""
+    rows: dict = {}
+    for e in events:
+        k = e["kind"]
+        if k != "setup" and not k.startswith("skip:"):
+            continue
+        first = (e.get("text") or "").split(" ")[0].rstrip(":")
+        root = (parse_occ(first) or {}).get("root", first)
+        if not root:
+            continue
+        r = rows.setdefault(root, {})
+        r[k] = r.get(k, 0) + 1
+    for t in trades:
+        root = t.get("underlying") or (parse_occ(t.get("symbol") or "") or {}).get("root")
+        if root:
+            rows.setdefault(root, {})["trades"] = rows.setdefault(root, {}).get("trades", 0) + 1
+    out = []
+    for root, r in sorted(rows.items(), key=lambda kv: -kv[1].get("setup", 0)):
+        skips = ", ".join(f"{k[5:]} {n}" for k, n in sorted(r.items(), key=lambda kv: -kv[1]) if k.startswith("skip:"))
+        out.append(f"{root}: {r.get('setup', 0)} setups, {r.get('trades', 0)} trades" + (f" (skipped: {skips})" if skips else ""))
+    return out

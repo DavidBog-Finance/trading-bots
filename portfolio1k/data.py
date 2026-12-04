@@ -48,6 +48,45 @@ def intraday_bars(symbols: list, now_et: datetime) -> dict:
     return out
 
 
+def history_bars(symbols: list, days: int, today: date) -> dict:
+    """5-minute IEX bars for about the last `days` COMPLETED sessions (today excluded), regular hours only:
+    {symbol: {date: DataFrame}}. Used by `validate` to replay the setups on names before adding them."""
+    end = datetime(today.year, today.month, today.day, tzinfo=ET)
+    start = end - timedelta(days=int(days * 1.5) + 4)
+    req = StockBarsRequest(symbol_or_symbols=symbols, timeframe=TimeFrame(5, TimeFrameUnit.Minute),
+                           start=start.astimezone(timezone.utc), end=end.astimezone(timezone.utc), feed=DataFeed.IEX)
+    df = _stocks().get_stock_bars(req).df
+    out = {}
+    if df.empty:
+        return out
+    for sym in symbols:
+        if sym not in df.index.get_level_values(0):
+            continue
+        d = df.xs(sym)[["open", "high", "low", "close", "volume"]].copy()
+        d.index = pd.to_datetime(d.index).tz_convert(ET)
+        d = d[[(t.hour, t.minute) >= (9, 30) and (t.hour, t.minute) < (16, 0) for t in d.index]]
+        by_day = {k: g for k, g in d.groupby(d.index.date)}
+        out[sym] = dict(sorted(by_day.items())[-days:])
+    return out
+
+
+def daily_bars(symbols: list, days: int = 60) -> dict:
+    """Daily OHLCV (SIP, split-adjusted) for completed sessions: {symbol: DataFrame indexed by date}."""
+    from alpaca.data.enums import Adjustment
+    end = datetime.now(timezone.utc) - timedelta(minutes=16)
+    req = StockBarsRequest(symbol_or_symbols=symbols, timeframe=TimeFrame.Day, start=end - timedelta(days=int(days * 1.5)),
+                           end=end, adjustment=Adjustment.SPLIT, feed=DataFeed.SIP)
+    df = _stocks().get_stock_bars(req).df
+    out = {}
+    for sym in symbols:
+        if df.empty or sym not in df.index.get_level_values(0):
+            continue
+        d = df.xs(sym)[["open", "high", "low", "close", "volume"]].copy()
+        d.index = pd.to_datetime(d.index).tz_convert(ET).date
+        out[sym] = d
+    return out
+
+
 def daily_closes(symbols: list) -> dict:
     out = {}
     for s in symbols:

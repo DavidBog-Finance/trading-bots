@@ -1248,8 +1248,10 @@ def test_dashboard_is_encrypted_and_opens_only_with_the_password(tmp_path):
         con.execute("update trades set closed='2026-11-20T16:00:00+00:00', exit=2.89, pnl=-101, reason='setup failed'")
     path = dashboard.build(str(tmp_path / "site"), "hunter2", {"equity": 899.0, "cash": 899.0})
     html = open(path).read()
-    assert "NVDA" not in html and "899" not in html            # nothing readable without the password
-    page = json.loads(html.split("const BLOB = ")[1].split(";\n")[0])
+    blob_txt = html.split("const BLOB = ")[1].split(";\n")[0]
+    plain = html.replace(blob_txt, "")                          # base64 can contain "NVDA" by chance; check the rest
+    assert "NVDA" not in plain and "899" not in plain          # nothing readable without the password
+    page = json.loads(blob_txt)
     data = json.loads(dashboard.decrypt(page, "hunter2"))
     assert data["kpi"]["trades"] == 1 and data["trades"][0]["contract"] == "NVDA 142P 11/27"
     assert data["curve"][-1]["eq"] == 899.0 and data["account"]["equity"] == 899.0
@@ -1941,10 +1943,11 @@ def test_signal_study_replays_setups_and_measures_the_next_hour():
     st = R.signal_study("NVDA", {d: df}, daily)
     assert st["days"] == 1 and st["signals"] >= 1 and st["avg_move"] > 0 and st["win"] > 0
     assert st["range"] == pytest.approx(0.02) and st["dollar_volume"] > 1e9
-    assert R.validate_problems(st, {"call": True, "put": True}, 300.0, 500.0) == []
+    assert R.validate_problems(st, {"call": True, "put": True}, {"call": True, "put": True}, 500.0) == []
     bad = R.validate_problems({**st, "per_day": 0.1, "avg_move": -0.01, "range": 0.005, "dollar_volume": 2e8},
-                              {"call": True, "put": False}, 800.0, 500.0)
-    assert any("puts" in b for b in bad) and any("$800" in b for b in bad) and any("0.10 times" in b for b in bad)
+                              {"call": True, "put": False}, {"call": False, "put": False}, 500.0)
+    assert any("for puts" in b for b in bad) and any("no passing call fits the $500" in b for b in bad)
+    assert any("0.10 times" in b for b in bad)
     assert any("wrong way" in b for b in bad) and any("0.5% a day" in b for b in bad) and any("$0.2B" in b for b in bad)
 
 

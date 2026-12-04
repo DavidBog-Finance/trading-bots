@@ -60,7 +60,7 @@ def validate(symbols: list, days: int = 20):
     from portfolio1k import data
     client = B.trading_client()
     acct = client.get_account()
-    budget = R.budget_for("standard", float(acct.equity), float(acct.cash))
+    budget = float(acct.equity) * S.STANDARD_PCT   # the normal budget, not today's cash (a trade may be open)
     today = _date.today()
     nxt = R.add_trading_days(today, 1)
     names = list(dict.fromkeys(symbols))
@@ -74,20 +74,21 @@ def validate(symbols: list, days: int = 20):
             continue
         study = R.signal_study(sym, bars[sym], daily[sym], bars.get("SPY"))
         spot = float(daily[sym]["close"].iloc[-1])
-        ok, costs = {}, []
+        ok, fits, costs = {}, {}, {}
         for side in ("call", "put"):
             try:
-                pick, _ = R.pick_contract(data.candidates(client, sym, side, spot, today), sym, today, None, 1e9, nxt)
+                cands = data.candidates(client, sym, side, spot, today)
+                any_pick, _ = R.pick_contract(cands, sym, today, None, 1e9, nxt)
+                pick, _ = R.pick_contract(cands, sym, today, None, budget, nxt)
             except Exception as e:
                 print(f"{sym} {side}: chain failed ({type(e).__name__})")
-                pick = None
-            ok[side] = pick is not None
-            if pick:
-                costs.append(pick["ask"] * 100)
-        cost = min(costs) if costs else None
-        bad = R.validate_problems(study, ok, cost, budget)
-        opts = (f"call {'ok' if ok['call'] else 'no'}, put {'ok' if ok['put'] else 'no'}"
-                + (f", cheapest contract ${cost:,.0f}" if cost is not None else ""))
+                any_pick = pick = None
+            ok[side], fits[side] = any_pick is not None, pick is not None
+            if pick or any_pick:
+                costs[side] = (pick or any_pick)["ask"] * 100
+        bad = R.validate_problems(study, ok, fits, budget)
+        opts = ", ".join(f"{side} " + ("no" if not ok[side] else f"${costs[side]:,.0f}" + ("" if fits[side] else " (too pricey)"))
+                         for side in ("call", "put"))
         print(f"{sym}: {'PASS' if not bad else 'fail'} | setups {study['signals']} in {study['days']} days "
               f"({study['per_day']:.2f}/day), 1h move {study['avg_move']:+.2%}, right way {study['win']:.0%} | "
               f"range {study['range']:.1%}/day, ${study['dollar_volume'] / 1e9:.1f}B/day | options {opts}")

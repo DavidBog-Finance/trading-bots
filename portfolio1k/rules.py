@@ -2020,15 +2020,17 @@ def signal_study(sym: str, days: dict, daily: pd.DataFrame, spy_days: dict | Non
             "dollar_volume": float(dv.mean()) if len(dv) else 0.0}
 
 
-def validate_problems(study: dict, options_ok: dict, contract_cost: float | None, budget: float) -> list:
-    """Why a name should NOT join the watchlist (empty = it passes). options_ok: {"call": bool, "put": bool}
-    from a live chain check; contract_cost: the cheapest passing contract x 100 (None if none passed)."""
+def validate_problems(study: dict, options_ok: dict, affordable: dict, budget: float) -> list:
+    """Why a name should NOT join the watchlist (empty = it passes). options_ok: {"call": bool, "put": bool},
+    True when some contract passes the bot's filters in a live chain check; affordable: same, but also
+    within the normal trade budget (what the bot would actually pick)."""
     bad = []
     failed = [side for side, ok in options_ok.items() if not ok]
     if failed:
         bad.append("no option passed the filters for " + " and ".join(failed) + "s")
-    if contract_cost is not None and contract_cost > budget:
-        bad.append(f"one contract costs ${contract_cost:,.0f}, more than the ${budget:,.0f} trade budget")
+    pricey = [side for side, ok in affordable.items() if options_ok.get(side) and not ok]
+    if pricey:
+        bad.append(f"no passing {' or '.join(pricey)} fits the ${budget:,.0f} trade budget")
     if study["per_day"] < VALIDATE_MIN_SIGNALS_PER_DAY:
         bad.append(f"setups fired only {study['per_day']:.2f} times a day")
     if study["signals"] and study["avg_move"] < 0:

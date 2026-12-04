@@ -139,7 +139,7 @@ jobs:
           echo "--- bench names (not traded) ---"
           python -m portfolio1k probe --symbols "$PROBE_SYMBOLS" || true
         env:
-          PROBE_SYMBOLS: ${{ vars.P1K_PROBE_SYMBOLS || 'NFLX,META,AVGO,ORCL,MSTR,COIN,MU,SMCI' }}
+          PROBE_SYMBOLS: ${{ vars.P1K_PROBE_SYMBOLS || 'META,AVGO,MSTR,COIN,MU,SMCI,SLV,SOFI' }}
       - name: Validate names for the watchlist (no orders)
         if: github.event_name == 'workflow_dispatch' && inputs.action == 'validate'
         # the text box goes in through env as one quoted argument, never pasted into the shell line

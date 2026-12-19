@@ -179,8 +179,11 @@ starts and pings `/fail` if the run fails, so healthchecks.io can warn you when 
 - **Holidays:** "pause 2 trading days" skips NYSE holidays (`P1K_MARKET_HOLIDAYS`).
 - **Holding overnight:** every trade the 3:45 time stop sells is followed on paper for up to 3 more trading
   days (same stop, targets, trailing and expiry rules; gaps through the stop count at the gap price). The
-  Friday scorecard compares selling at 3:45, holding 1 more day, and holding up to 3 days. The hold bar
-  (`P1K_HOLD_GAIN`, +20%) only changes once this shows holding wins over 15-20 trades.
+  Friday scorecard compares selling at 3:45, holding 1 more day, and holding up to 3 days.
+- **Hold bar lowered to +10% (from Mon 2026-12-21, owner's request):** at 3:45 a trade that is up +10% or more
+  with 3+ days left is held overnight instead of sold (was +20%). The stop stays at Alpaca overnight. To go back,
+  set the repository variable `P1K_HOLD_GAIN` to `0.20`. The test above keeps running, so the Friday report shows
+  whether holding pays.
 
 ## Upgrades added 2026-12-01
 

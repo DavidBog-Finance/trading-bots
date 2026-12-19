@@ -73,7 +73,10 @@ TP1, TP2, TRAIL = _f("TP1", 0.40), _f("TP2", 0.80), _f("TRAIL", 0.20)
 # Paper fills are kinder than real ones. The scorecard and go-live check subtract this many dollars per
 # contract per round trip (about 3 cents worse on each fill, x100 shares, plus small exchange fees).
 REAL_COST_PER_CONTRACT = _f("REAL_COST_PER_CONTRACT", 6.0)
-HOLD_OVERNIGHT_GAIN, HOLD_OVERNIGHT_DTE = _f("HOLD_GAIN", 0.20), int(_f("HOLD_DTE", 3))
+# Hold overnight instead of selling at 3:45 when up this much with this many days left. Lowered from +20% to
+# +10% for Mon 2026-12-21 at the owner's request (asked 2026-11-30). Set the repository variable P1K_HOLD_GAIN
+# (e.g. 0.20) to change it back without a code change.
+HOLD_OVERNIGHT_GAIN, HOLD_OVERNIGHT_DTE = _f("HOLD_GAIN", 0.10), int(_f("HOLD_DTE", 3))
 
 # Risk limits
 # 2026-12-01, David: no account kill floor ("the 1k is assumed as a loss already") and no limit on how many

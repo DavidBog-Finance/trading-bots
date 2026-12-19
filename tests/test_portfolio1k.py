@@ -1925,3 +1925,14 @@ def test_early_trades_are_tagged_and_reported_on_friday():
     assert R.early_line([], 6.0) == ""
     _, body = R.evening_wrap(None, None, [], [], [], {"trades": 0}, None, friday=True, early=line)
     assert line in body
+
+
+def test_hold_bar_is_plus_10_percent():
+    from datetime import date as _d
+    assert S.HOLD_OVERNIGHT_GAIN == pytest.approx(0.10) and S.HOLD_OVERNIGHT_DTE == 3
+    p = {"symbol": "X", "root": "X", "direction": "call", "tier": "standard", "qty": 2, "entry": 2.0, "stop": 1.4,
+         "tp1_done": False, "high": 2.25, "level": None, "expiry": _d(2026, 12, 24)}
+    now = at("15:50", _d(2026, 12, 21))
+    assert R.exit_decision(p, 2.24, now, None, _d(2026, 12, 22)) is None                    # +12%, 3 days left: hold
+    assert R.exit_decision(p, 2.16, now, None, _d(2026, 12, 22)).kind == "time"             # +8%: sell at 3:45
+    assert R.exit_decision({**p, "expiry": _d(2026, 12, 23)}, 2.24, now, None, _d(2026, 12, 22)).kind == "time"  # 2 days

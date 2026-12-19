@@ -86,6 +86,7 @@ jobs:
       P1K_FULL_PORT: ${{ vars.P1K_FULL_PORT }}
       P1K_WATCHLIST: ${{ vars.P1K_WATCHLIST }}
       P1K_FOMC_DAYS: ${{ vars.P1K_FOMC_DAYS }}
+      P1K_HOLD_GAIN: ${{ vars.P1K_HOLD_GAIN }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
